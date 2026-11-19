@@ -1734,15 +1734,39 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 return {"ok": False, "error": "需要先登录才能查看学习记录", "count": 0, "items": []}
             window = 30 if str(days).strip() == "30" else 7
             try:
-                stats = store().learning_stats(owner, window)
+                repository = store()
+                stats = repository.learning_stats(owner, window)
+                since = (datetime.now(timezone.utc) - timedelta(days=window)).isoformat()
+                rows = list(repository.learning_events.find(
+                    {"owner_user_id": owner, "rating": {"$in": ["forgot", "fuzzy"]},
+                     "reviewed_at": {"$gte": since}, "processed": {"$ne": False}},
+                    {"entry_id": 1, "entry_title": 1, "rating": 1, "reviewed_at": 1},
+                ))
             except Exception as exc:
                 app.logger.error("agent learning stats failed: %s", type(exc).__name__)
                 return {"ok": False, "error": "学习记录暂时读不到", "count": 0, "items": []}
             totals = stats.get("totals") or {}
+            aggregate: dict[str, dict] = {}
+            for row in rows:
+                entry_id = str(row.get("entry_id") or "")
+                if not entry_id:
+                    continue
+                bucket = aggregate.setdefault(entry_id, {
+                    "title": row.get("entry_title") or "", "forgot": 0, "fuzzy": 0, "last": "",
+                })
+                if row.get("rating") == "forgot":
+                    bucket["forgot"] += 1
+                elif row.get("rating") == "fuzzy":
+                    bucket["fuzzy"] += 1
+                bucket["last"] = max(bucket["last"], str(row.get("reviewed_at") or ""))
+            ranked = sorted(aggregate.values(),
+                            key=lambda item: (item["forgot"], item["fuzzy"], item["last"]),
+                            reverse=True)
             items = [
-                {"title": word.get("title"), "reason": word.get("reason")}
-                for word in (stats.get("hardWords") or [])[:6]
-                if word.get("title")
+                {"title": str(item["title"]).split(" ")[0],
+                 "reason": f"忘记 {item['forgot']} 次、模糊 {item['fuzzy']} 次" if item["forgot"]
+                           else f"模糊 {item['fuzzy']} 次"}
+                for item in ranked[:6] if item["title"]
             ]
             return {"ok": True, "days": window, "count": len(items), "items": items,
                     "totals": totals, "text": "", "message": ""}
