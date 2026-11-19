@@ -37,6 +37,9 @@ SYSTEM_PROMPT = (
     "\n5. 推荐替代说法只能使用工具本次返回过的词；一条也没有时，说明词典未收录，并列出可查的相近词。"
     "\n6. 不要输出文件路径、图片地址或视频地址，这些由界面呈现，正文只写文字结论。"
     "\n7. 回答用简体中文，不超过 200 字，先给结论，再给册号与页码。"
+    "\n8. 只有用户明确说“加入计划”“加到今日学习”时才调用 add_to_plan；只说“查一下”不要写。该工具返回 pending=true 时要告诉用户“准备好了，点确认就会加入”，不要声称已经加入。"
+    "\n9. 用户要求“把这句话给对方看”“显示大字”时调用 show_big_text，参数用用户想说的一句话，不要改写、不要加解释。"
+    "\n10. 写操作一次只做一个，不要在一次回答里连续调用多个 add_to_plan。"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -90,6 +93,42 @@ TOOLS: list[dict[str, Any]] = [
                     }
                 },
                 "required": ["term"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_to_plan",
+            "description": "把一个已收录的手语词条加入用户的今日学习计划。只有用户明确要求加入时才调用；返回 pending=true 表示等待用户在界面上确认。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "term": {
+                        "type": "string",
+                        "description": "要加入计划的词，例如：医院、谢谢。只传词本身。",
+                    }
+                },
+                "required": ["term"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "show_big_text",
+            "description": "把一句话以大字显示给对方看（用于面对面沟通时不方便说出口的话）。只有用户明确要求显示大字时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "要显示给对方的一句话，例如：请帮我挂一个内科的号。不超过 60 字。",
+                    }
+                },
+                "required": ["text"],
                 "additionalProperties": False,
             },
         },
@@ -158,6 +197,11 @@ def _event_payload(name: str, arguments: dict[str, Any], result: dict[str, Any],
         "ok": bool(result.get("ok")),
         "error": result.get("error"),
         "titles": [item.get("title") or item.get("term") for item in items][:6],
+        "pending": bool(result.get("pending")),
+        "action_id": result.get("action_id"),
+        "term": result.get("term"),
+        "text": result.get("text"),
+        "message": result.get("message"),
     }
 
 

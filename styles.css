@@ -1520,3 +1520,7 @@ body{
 .agent-form button{border:0;border-radius:8px;padding:0 16px;font-size:13px}
 @media (max-width:720px){.agent-drawer{width:100%;max-width:100%;border-left:0}.agent-ball-wrap{right:18px;bottom:18px}}
 body:has(.auth-dialog:not(.hidden)) .agent-ball-wrap{display:none}
+.agent-confirm{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 2px;padding:8px 10px;border:1px solid #dbe8e1;border-radius:8px;background:#f7fbf9;font-size:12px;color:#3f5a51}
+.agent-confirm span{flex:1 1 100%;margin-bottom:2px}
+.agent-confirm-yes{border:0;border-radius:6px;padding:5px 12px;background:var(--green);color:#fff;font-size:12px}
+.agent-confirm-no{border:1px solid var(--line);border-radius:6px;padding:5px 12px;background:#fff;color:#6b7d76;font-size:12px}

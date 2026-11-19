@@ -1688,6 +1688,71 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                     }
             return {"ok": True, "term": term, "count": 0, "items": []}
 
+        import time as _agent_time
+        from uuid import uuid4 as _agent_uuid4
+
+        _AGENT_STAGED: dict[str, dict] = {}
+
+        def _agent_entry_for(term):
+            repository = store()
+            for finder in (repository.search_knowledge_exact, repository.search_knowledge_keywords):
+                try:
+                    hits = finder(term, limit=1)
+                except Exception:
+                    hits = []
+                if hits:
+                    item = hits[0]
+                    return str(item.get("_id", "")), (item.get("entry_title") or term)
+            return "", ""
+
+        def _agent_add_to_plan(term):
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return {"ok": False, "error": "需要先登录才能加入计划", "count": 0, "items": []}
+            entry_id, title = _agent_entry_for(term)
+            if not entry_id:
+                return {"ok": False, "error": f"词典未收录“{term}”", "count": 0, "items": []}
+            action_id = _agent_uuid4().hex[:12]
+            _AGENT_STAGED[action_id] = {
+                "kind": "plan", "entry_id": entry_id, "term": title,
+                "owner": owner, "at": _agent_time.time(),
+            }
+            return {"ok": True, "pending": True, "action_id": action_id, "term": title,
+                    "count": 1, "items": [], "text": "",
+                    "message": "已准备好，等待用户确认"}
+
+        def _agent_show_big_text(text):
+            value = str(text or "").strip()[:60]
+            if not value:
+                return {"ok": False, "error": "没有要显示的文字", "count": 0, "items": []}
+            return {"ok": True, "shown": True, "text": value, "count": 1, "items": [],
+                    "message": "已推到全屏大字"}
+
+        @app.post("/api/agent/commit")
+        def agent_commit():
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return _json_error("请先登录。", 401)
+            payload = request.get_json(silent=True) or {}
+            action_id = str(payload.get("action_id") or "").strip()
+            staged = _AGENT_STAGED.pop(action_id, None)
+            if not staged or staged.get("owner") != owner:
+                return _json_error("操作已失效，请重新发起。", 410)
+            if _agent_time.time() - staged.get("at", 0) > 300:
+                return _json_error("操作已超时，请重新发起。", 410)
+            if staged["kind"] == "plan":
+                try:
+                    result = store().batch_save_learning_entries(
+                        owner, [staged["entry_id"]], action="plan"
+                    )
+                except Exception as exc:
+                    app.logger.error("agent commit failed: %s", type(exc).__name__)
+                    return _json_error("加入计划失败，请稍后重试。", 503)
+                return jsonify({"ok": True, "term": staged["term"],
+                                "added": result.get("added", 0),
+                                "alreadyPresent": result.get("alreadyPresent", 0)})
+            return _json_error("未知操作。", 400)
+
         @app.post("/api/agent/probe")
         def agent_probe():
             payload = request.get_json(silent=True) or {}
@@ -1712,6 +1777,8 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "lookup_term": lambda args: _agent_lookup(str(args.get("term") or "").strip()),
                 "search_scene": lambda args: _agent_scene(str(args.get("query") or "").strip()),
                 "get_sign_video": lambda args: _agent_video(str(args.get("term") or "").strip()),
+                "add_to_plan": lambda args: _agent_add_to_plan(str(args.get("term") or "").strip()),
+                "show_big_text": lambda args: _agent_show_big_text(str(args.get("text") or "").strip()),
             }
             events = agent_probe_module.iter_agent_stream(
                 question=question,

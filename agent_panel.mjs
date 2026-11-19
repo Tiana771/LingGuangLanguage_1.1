@@ -1,12 +1,15 @@
 // AI 助手抽屉：右下角悬浮球 + 右侧面板。
-// 只负责界面与流式解析，检索与工具调用都在服务端 /api/agent/probe 完成。
+// 只负责界面与流式解析，检索、工具调用与写操作都在服务端完成。
 
 const TOOL_LABELS = {
   lookup_term: "查词典",
   search_scene: "按场景检索",
   get_sign_video: "调取示范视频",
+  add_to_plan: "加入今日计划",
+  show_big_text: "显示大字",
 };
 
+const WRITE_TOOLS = new Set(["add_to_plan", "show_big_text"]);
 const SEP = String.fromCharCode(10, 10);
 
 export function initializeAgentPanel({ apiBase = "" } = {}) {
@@ -42,6 +45,15 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
 
   function toggle() {
     drawer.classList.contains("open") ? close() : open();
+  }
+
+  function showBigText(value) {
+    const display = document.querySelector("#response-display");
+    const target = document.querySelector("#response-display-text");
+    if (!display || !target) return false;
+    target.textContent = value;
+    display.classList.remove("hidden");
+    return true;
   }
 
   function addStep(text) {
@@ -104,11 +116,60 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
     });
   }
 
+  async function commit(row, actionId, label, term) {
+    const bar = row.querySelector(".agent-confirm");
+    if (bar) bar.remove();
+    label.textContent = `正在加入「${term}」…`;
+    try {
+      const response = await fetch(`${apiBase}/api/agent/commit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action_id: actionId }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        label.textContent = `加入失败：${data.error || `HTTP ${response.status}`}`;
+        return;
+      }
+      label.textContent = data.alreadyPresent
+        ? `「${data.term}」已在今日计划里`
+        : `已把「${data.term}」加入今日计划`;
+      statusBox.textContent = "已完成 · 打开「手语学习」可以看到它";
+      window.dispatchEvent(new CustomEvent("linguang:plan-updated"));
+    } catch (error) {
+      label.textContent = "加入失败，请重试";
+    }
+  }
+
+  function renderConfirm(row, payload) {
+    const bar = document.createElement("div");
+    bar.className = "agent-confirm";
+    const text = document.createElement("span");
+    text.textContent = `要把「${payload.term}」加入今日计划吗？`;
+    const yes = document.createElement("button");
+    yes.type = "button";
+    yes.className = "agent-confirm-yes";
+    yes.textContent = "确认加入";
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "agent-confirm-no";
+    no.textContent = "不用了";
+    const label = row.querySelector(".agent-step-label");
+    yes.addEventListener("click", () => commit(row, payload.action_id, label, payload.term));
+    no.addEventListener("click", () => {
+      bar.remove();
+      label.textContent = "已取消加入";
+    });
+    bar.append(text, yes, no);
+    row.append(bar);
+  }
+
   function reset() {
     stepsBox.replaceChildren();
     cardsBox.replaceChildren();
     answerBox.textContent = "";
     statusBox.textContent = "正在处理…";
+    statusBox.classList.remove("error");
   }
 
   function handleBlock(block, state) {
@@ -135,11 +196,27 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
       row.classList.remove("running");
       row.classList.add("done");
       const label = TOOL_LABELS[payload.name] || payload.name;
-      const titles = Array.isArray(payload.titles) && payload.titles.length ? ` · ${payload.titles.join("、")}` : "";
-      row.querySelector(".agent-step-label").textContent = payload.ok
-        ? `${label}：找到 ${payload.count || 0} 条${titles}`
-        : `${label}：未成功${payload.error ? `（${payload.error}）` : ""}`;
-      row.querySelector(".agent-step-detail").textContent = `${payload.raw_arguments || ""}耗时 ${payload.took_ms}ms · 命中 ${payload.count || 0} 条`;
+      const labelNode = row.querySelector(".agent-step-label");
+      const detail = row.querySelector(".agent-step-detail");
+      detail.textContent = `${payload.raw_arguments || ""}耗时 ${payload.took_ms}ms`;
+
+      if (WRITE_TOOLS.has(payload.name)) {
+        if (payload.name === "show_big_text") {
+          const shown = payload.ok && showBigText(payload.text || "");
+          labelNode.textContent = shown ? `已显示大字：${payload.text}` : "未能显示大字";
+        } else if (payload.pending && payload.action_id) {
+          labelNode.textContent = `加入今日计划：待确认`;
+          renderConfirm(row, payload);
+        } else {
+          labelNode.textContent = `加入今日计划：${payload.ok ? "已准备" : payload.error || "失败"}`;
+        }
+      } else if (payload.ok) {
+        const titles = Array.isArray(payload.titles) && payload.titles.length ? ` · ${payload.titles.join("、")}` : "";
+        labelNode.textContent = `${label}：找到 ${payload.count || 0} 条${titles}`;
+        detail.textContent += ` · 命中 ${payload.count || 0} 条`;
+      } else {
+        labelNode.textContent = `${label}：未成功${payload.error ? `（${payload.error}）` : ""}`;
+      }
     } else if (event === "token") {
       state.text += payload.text || "";
       answerBox.textContent = state.text;
