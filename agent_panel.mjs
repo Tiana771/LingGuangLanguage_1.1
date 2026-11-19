@@ -7,6 +7,7 @@ const TOOL_LABELS = {
   get_sign_video: "调取示范视频",
   add_to_plan: "加入今日计划",
   show_big_text: "显示大字",
+  get_learning_stats: "看学习记录",
 };
 
 const WRITE_TOOLS = new Set(["add_to_plan", "show_big_text"]);

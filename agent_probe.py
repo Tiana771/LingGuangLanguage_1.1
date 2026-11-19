@@ -40,6 +40,7 @@ SYSTEM_PROMPT = (
     "\n8. 只有用户明确说“加入计划”“加到今日学习”时才调用 add_to_plan；只说“查一下”不要写。该工具返回 pending=true 时要告诉用户“准备好了，点确认就会加入”，不要声称已经加入。"
     "\n9. 用户要求“把这句话给对方看”“显示大字”时调用 show_big_text，参数用用户想说的一句话，不要改写、不要加解释。"
     "\n10. 写操作一次只做一个，不要在一次回答里连续调用多个 add_to_plan。"
+    "\n11. 用户问“我哪些词要复习”“我练得怎么样”时调用 get_learning_stats，用它的返回值回答；返回里 hardWords 为空就说明还没有复习记录，不要编造词。"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -133,6 +134,25 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_learning_stats",
+            "description": "读取当前登录账号最近 7 天或 30 天的学习统计，返回练习次数、记得/模糊/忘记的数量，以及最需要多练的几个词。只有用户问“我哪些词要复习”“我的学习情况”时才调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "enum": [7, 30],
+                        "description": "统计周期：7 或 30，默认 7。",
+                    }
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -208,6 +228,8 @@ def _event_payload(name: str, arguments: dict[str, Any], result: dict[str, Any],
 def _cards_from(name: str, result: dict[str, Any]) -> list[dict[str, Any]]:
     """把一次工具返回整理成前端能直接渲染的卡片。"""
     cards: list[dict[str, Any]] = []
+    if name not in {"lookup_term", "search_scene", "get_sign_video"}:
+        return cards
     for item in (result.get("items") or [])[:6]:
         demo = item.get("demo") or {}
         video = str(demo.get("video_url") or item.get("video_url") or "")

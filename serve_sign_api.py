@@ -1728,6 +1728,25 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
             return {"ok": True, "shown": True, "text": value, "count": 1, "items": [],
                     "message": "已推到全屏大字"}
 
+        def _agent_learning_stats(days=7):
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return {"ok": False, "error": "需要先登录才能查看学习记录", "count": 0, "items": []}
+            window = 30 if str(days).strip() == "30" else 7
+            try:
+                stats = store().learning_stats(owner, window)
+            except Exception as exc:
+                app.logger.error("agent learning stats failed: %s", type(exc).__name__)
+                return {"ok": False, "error": "学习记录暂时读不到", "count": 0, "items": []}
+            totals = stats.get("totals") or {}
+            items = [
+                {"title": word.get("title"), "reason": word.get("reason")}
+                for word in (stats.get("hardWords") or [])[:6]
+                if word.get("title")
+            ]
+            return {"ok": True, "days": window, "count": len(items), "items": items,
+                    "totals": totals, "text": "", "message": ""}
+
         @app.post("/api/agent/commit")
         def agent_commit():
             owner = session.get(SESSION_USER_KEY)
@@ -1779,6 +1798,7 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "get_sign_video": lambda args: _agent_video(str(args.get("term") or "").strip()),
                 "add_to_plan": lambda args: _agent_add_to_plan(str(args.get("term") or "").strip()),
                 "show_big_text": lambda args: _agent_show_big_text(str(args.get("text") or "").strip()),
+                "get_learning_stats": lambda args: _agent_learning_stats(args.get("days", 7)),
             }
             events = agent_probe_module.iter_agent_stream(
                 question=question,
