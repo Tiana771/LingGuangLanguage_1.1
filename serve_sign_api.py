@@ -1721,6 +1721,23 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                     "count": 1, "items": [], "text": "",
                     "message": "已准备好，等待用户确认"}
 
+        def _agent_add_to_wordbook(term, list_name=""):
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return {"ok": False, "error": "需要先登录才能加入词单", "count": 0, "items": []}
+            entry_id, title = _agent_entry_for(term)
+            if not entry_id:
+                return {"ok": False, "error": f"词典未收录“{term}”", "count": 0, "items": []}
+            target = str(list_name or "").strip()[:40] or "AI 词单"
+            action_id = _agent_uuid4().hex[:12]
+            _AGENT_STAGED[action_id] = {
+                "kind": "wordbook", "entry_id": entry_id, "term": title,
+                "list_title": target, "owner": owner, "at": _agent_time.time(),
+            }
+            return {"ok": True, "pending": True, "action_id": action_id, "term": title,
+                    "kind": "wordbook", "list": target, "count": 1, "items": [], "text": "",
+                    "message": f"已准备好，确认后会把「{title}」加入词单「{target}」"}
+
         def _agent_show_big_text(text):
             value = str(text or "").strip()[:60]
             if not value:
@@ -1783,6 +1800,19 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 return _json_error("操作已失效，请重新发起。", 410)
             if _agent_time.time() - staged.get("at", 0) > 300:
                 return _json_error("操作已超时，请重新发起。", 410)
+            if staged["kind"] == "wordbook":
+                try:
+                    result = store().batch_save_learning_entries(
+                        owner, [staged["entry_id"]], action="list",
+                        list_title=staged.get("list_title") or "AI 词单",
+                    )
+                except Exception as exc:
+                    app.logger.error("agent wordbook commit failed: %s", type(exc).__name__)
+                    return _json_error("加入词单失败，请稍后重试。", 503)
+                return jsonify({"ok": True, "term": staged["term"], "kind": "wordbook",
+                                "list": result.get("listTitle") or staged.get("list_title"),
+                                "added": result.get("added", 0),
+                                "alreadyPresent": result.get("alreadyPresent", 0)})
             if staged["kind"] == "plan":
                 try:
                     result = store().batch_save_learning_entries(
@@ -1821,6 +1851,10 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "search_scene": lambda args: _agent_scene(str(args.get("query") or "").strip()),
                 "get_sign_video": lambda args: _agent_video(str(args.get("term") or "").strip()),
                 "add_to_plan": lambda args: _agent_add_to_plan(str(args.get("term") or "").strip()),
+                "add_to_wordbook": lambda args: _agent_add_to_wordbook(
+                    str(args.get("term") or "").strip(),
+                    str(args.get("list_name") or "").strip(),
+                ),
                 "show_big_text": lambda args: _agent_show_big_text(str(args.get("text") or "").strip()),
                 "get_learning_stats": lambda args: _agent_learning_stats(args.get("days", 7)),
             }

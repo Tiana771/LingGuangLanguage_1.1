@@ -6,11 +6,12 @@ const TOOL_LABELS = {
   search_scene: "按场景检索",
   get_sign_video: "调取示范视频",
   add_to_plan: "加入今日计划",
+  add_to_wordbook: "加入词单",
   show_big_text: "显示大字",
   get_learning_stats: "看学习记录",
 };
 
-const WRITE_TOOLS = new Set(["add_to_plan", "show_big_text"]);
+const WRITE_TOOLS = new Set(["add_to_plan", "add_to_wordbook", "show_big_text"]);
 const SEP = String.fromCharCode(10, 10);
 
 export function initializeAgentPanel({ apiBase = "" } = {}) {
@@ -28,6 +29,7 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
   const statusBox = drawer.querySelector("#agent-status");
   const historyButton = drawer.querySelector("#agent-history-toggle");
   const historyBox = drawer.querySelector("#agent-history");
+  const questionEcho = drawer.querySelector("#agent-question-echo");
 
   let running = false;
   let turns = [];
@@ -134,25 +136,34 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
         label.textContent = `加入失败：${data.error || `HTTP ${response.status}`}`;
         return;
       }
-      label.textContent = data.alreadyPresent
-        ? `「${data.term}」已在今日计划里`
-        : `已把「${data.term}」加入今日计划`;
-      statusBox.textContent = "已完成 · 打开「手语学习」可以看到它";
+      if (data.kind === "wordbook") {
+        label.textContent = data.alreadyPresent
+          ? `「${data.term}」已在词单「${data.list}」里`
+          : `已把「${data.term}」加入词单「${data.list}」`;
+        statusBox.textContent = "已完成 · 打开「手语学习 → 我的词单」可以看到它";
+      } else {
+        label.textContent = data.alreadyPresent
+          ? `「${data.term}」已在今日计划里`
+          : `已把「${data.term}」加入今日计划`;
+        statusBox.textContent = "已完成 · 打开「手语学习」可以看到它";
+      }
       window.dispatchEvent(new CustomEvent("linguang:plan-updated"));
     } catch (error) {
       label.textContent = "加入失败，请重试";
     }
   }
 
-  function renderConfirm(row, payload) {
+  function renderConfirm(row, payload, isWordbook = false) {
     const bar = document.createElement("div");
     bar.className = "agent-confirm";
     const text = document.createElement("span");
-    text.textContent = `要把「${payload.term}」加入今日计划吗？`;
+    text.textContent = isWordbook
+      ? `要把「${payload.term}」加入词单「${payload.list || "AI 词单"}」吗？`
+      : `要把「${payload.term}」加入今日计划吗？`;
     const yes = document.createElement("button");
     yes.type = "button";
     yes.className = "agent-confirm-yes";
-    yes.textContent = "确认加入";
+    yes.textContent = isWordbook ? "确认加入词单" : "确认加入";
     const no = document.createElement("button");
     no.type = "button";
     no.className = "agent-confirm-no";
@@ -168,6 +179,10 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
   }
 
   function reset() {
+    if (questionEcho) {
+      questionEcho.hidden = true;
+      questionEcho.textContent = "";
+    }
     stepsBox.replaceChildren();
     cardsBox.replaceChildren();
     answerBox.textContent = "";
@@ -208,8 +223,11 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
           const shown = payload.ok && showBigText(payload.text || "");
           labelNode.textContent = shown ? `已显示大字：${payload.text}` : "未能显示大字";
         } else if (payload.pending && payload.action_id) {
-          labelNode.textContent = `加入今日计划：待确认`;
-          renderConfirm(row, payload);
+          const isWordbook = payload.name === "add_to_wordbook" || payload.kind === "wordbook";
+          labelNode.textContent = isWordbook ? "加入词单：待确认" : "加入今日计划：待确认";
+          renderConfirm(row, payload, isWordbook);
+        } else if (payload.name === "add_to_wordbook") {
+          labelNode.textContent = `加入词单：${payload.ok ? "已准备" : payload.error || "失败"}`;
         } else {
           labelNode.textContent = `加入今日计划：${payload.ok ? "已准备" : payload.error || "失败"}`;
         }
@@ -299,6 +317,10 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
     running = true;
     sendButton.disabled = true;
     reset();
+    if (questionEcho) {
+      questionEcho.textContent = question;
+      questionEcho.hidden = false;
+    }
     const state = { text: "", running: null };
     try {
       const response = await fetch(`${apiBase}/api/agent/probe`, {

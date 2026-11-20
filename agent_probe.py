@@ -41,6 +41,7 @@ SYSTEM_PROMPT = (
     "\n9. 用户要求“把这句话给对方看”“显示大字”时调用 show_big_text，参数用用户想说的一句话，不要改写、不要加解释。"
     "\n10. 写操作一次只做一个，不要在一次回答里连续调用多个 add_to_plan。"
     "\n11. 用户问“我哪些词要复习”“我练得怎么样”时调用 get_learning_stats，用它的返回值回答；返回里 hardWords 为空就说明还没有复习记录，不要编造词。"
+    "\n12. 只有用户明确说“加入词单”“放进某个词单”时才调用 add_to_wordbook；用户没说词单名时 list_name 传空。"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -110,6 +111,28 @@ TOOLS: list[dict[str, Any]] = [
                         "type": "string",
                         "description": "要加入计划的词，例如：医院、谢谢。只传词本身。",
                     }
+                },
+                "required": ["term"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_to_wordbook",
+            "description": "把一个已收录的手语词条加入用户的词单（没有该词单时会新建）。只有用户明确要求“加入词单”“放进 XX 词单”时才调用；返回 pending=true 表示等待用户在界面上确认。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "term": {
+                        "type": "string",
+                        "description": "要加入词单的词，例如：医院、谢谢。只传词本身。",
+                    },
+                    "list_name": {
+                        "type": "string",
+                        "description": "词单名称，例如：就医常用、购物。用户没说就留空，默认用“AI 词单”。",
+                    },
                 },
                 "required": ["term"],
                 "additionalProperties": False,
