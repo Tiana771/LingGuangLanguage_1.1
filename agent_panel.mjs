@@ -26,7 +26,7 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
   const cardsBox = drawer.querySelector("#agent-cards");
   const answerBox = drawer.querySelector("#agent-answer");
   const statusBox = drawer.querySelector("#agent-status");
-  const historyButton = drawer.querySelector("#agent-history");
+  const historyButton = drawer.querySelector("#agent-history-toggle");
   const historyBox = drawer.querySelector("#agent-history");
 
   let running = false;
