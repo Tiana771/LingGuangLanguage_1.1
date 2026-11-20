@@ -1068,6 +1068,46 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                         "masteryRequired": result.get("masteryRequired", progress.get("day_session_required", 0)),
                         "initialRating": result.get("initialRating", progress.get("day_session_initial_rating"))})
 
+    @app.get("/api/reminders")
+    def list_reminders_api():
+        owner = session.get(SESSION_USER_KEY)
+        if not owner:
+            return jsonify({"ok": True, "items": []})
+        try:
+            rows = store().list_reminders(owner, limit=8)
+        except Exception as exc:
+            app.logger.error("reminders load failed: %s", type(exc).__name__)
+            return _json_error("待办暂时无法读取，请稍后重试。", 503)
+        return jsonify({"ok": True, "items": rows})
+
+    @app.post("/api/reminders/<reminder_id>/done")
+    def complete_reminder_api(reminder_id: str):
+        owner = session.get(SESSION_USER_KEY)
+        if not owner:
+            return _json_error("请先登录。", 401)
+        try:
+            done = store().complete_reminder(owner, reminder_id)
+        except Exception as exc:
+            app.logger.error("reminder complete failed: %s", type(exc).__name__)
+            return _json_error("操作失败，请稍后重试。", 503)
+        if not done:
+            return _json_error("这条待办不在了。", 404)
+        return jsonify({"ok": True})
+
+    @app.post("/api/reminders/<reminder_id>/delete")
+    def delete_reminder_api(reminder_id: str):
+        owner = session.get(SESSION_USER_KEY)
+        if not owner:
+            return _json_error("请先登录。", 401)
+        try:
+            removed = store().delete_reminder(owner, reminder_id)
+        except Exception as exc:
+            app.logger.error("reminder delete failed: %s", type(exc).__name__)
+            return _json_error("操作失败，请稍后重试。", 503)
+        if not removed:
+            return _json_error("这条待办不在了。", 404)
+        return jsonify({"ok": True})
+
     @app.get("/api/learning/lists")
     def learning_lists():
         try:

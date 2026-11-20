@@ -279,6 +279,27 @@ class MongoStore:
         return {"id": document["reminder_id"], "title": document["title"],
                 "whenText": document["when_text"], "whenIso": document["when_iso"]}
 
+    def complete_reminder(self, owner_id, reminder_id):
+        from datetime import datetime, timezone
+
+        try:
+            result = self.reminders.update_one(
+                {"owner_user_id": owner_id, "reminder_id": reminder_id, "status": "open"},
+                {"$set": {"status": "done", "updated_at": datetime.now(timezone.utc).isoformat()}},
+            )
+        except Exception:
+            return False
+        return result.modified_count == 1
+
+    def delete_reminder(self, owner_id, reminder_id):
+        try:
+            result = self.reminders.delete_one(
+                {"owner_user_id": owner_id, "reminder_id": reminder_id}
+            )
+        except Exception:
+            return False
+        return result.deleted_count == 1
+
     def list_reminders(self, owner_id, limit=8):
         rows = []
         try:
@@ -288,7 +309,8 @@ class MongoStore:
         except Exception:
             return rows
         for document in cursor:
-            rows.append({"title": document.get("title"), "whenText": document.get("when_text"),
+            rows.append({"id": document.get("reminder_id"),
+                         "title": document.get("title"), "whenText": document.get("when_text"),
                          "whenIso": document.get("when_iso"), "quote": document.get("quote"),
                          "createdAt": document.get("created_at")})
         return rows

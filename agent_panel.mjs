@@ -33,12 +33,16 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
   const historyButton = drawer.querySelector("#agent-history-toggle");
   const historyBox = drawer.querySelector("#agent-history");
   const questionEcho = drawer.querySelector("#agent-question-echo");
+  const reminderList = drawer.querySelector("#reminder-list");
+  const reminderCount = drawer.querySelector("#reminder-count");
+  const reminderEmpty = drawer.querySelector("#reminder-empty");
 
   let running = false;
   let turns = [];
 
   function open() {
     drawer.classList.add("open");
+    loadReminders();
     drawer.setAttribute("aria-hidden", "false");
     ball.setAttribute("aria-expanded", "true");
     window.setTimeout(() => input.focus(), 120);
@@ -140,6 +144,7 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
         return;
       }
       if (data.kind === "reminder") {
+        loadReminders();
         label.textContent = `已记下：${data.term}${data.list ? `（${data.list}）` : ""}`;
         statusBox.textContent = "已完成 · 到时间前会出现在待办里";
       } else if (data.kind === "wordbook") {
@@ -323,6 +328,94 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
       renderHistory((data && data.runs) || []);
     } catch (error) {
       historyBox.innerHTML = '<p class="agent-history-empty">读取历史失败，请稍后重试。</p>';
+    }
+  }
+
+  // 待办：列表、完成、删除、看原文。读取走 /api/reminders，写入在工具确认时完成。
+  function reminderItem(item) {
+    const row = document.createElement("li");
+    row.className = "reminder-item";
+
+    const title = document.createElement("p");
+    title.className = "reminder-item-title";
+    title.textContent = item.title || "（没写要做什么）";
+
+    const when = document.createElement("p");
+    when.className = "reminder-item-when";
+    when.textContent = item.whenText || "时间没写";
+
+    const actions = document.createElement("div");
+    actions.className = "reminder-actions";
+
+    const quote = document.createElement("p");
+    quote.className = "reminder-item-quote";
+    quote.textContent = item.quote || "";
+    quote.hidden = true;
+
+    const look = document.createElement("button");
+    look.type = "button";
+    look.textContent = "看原文";
+    look.addEventListener("click", () => {
+      if (!item.quote) {
+        look.disabled = true;
+        return;
+      }
+      quote.hidden = !quote.hidden;
+      look.textContent = quote.hidden ? "看原文" : "收起原文";
+    });
+
+    const done = document.createElement("button");
+    done.type = "button";
+    done.textContent = "完成";
+    done.addEventListener("click", async () => {
+      done.disabled = true;
+      await reminderAction(item.id, "done");
+    });
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "删除";
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      await reminderAction(item.id, "delete");
+    });
+
+    if (!item.id) {
+      done.disabled = true;
+      remove.disabled = true;
+    }
+    actions.append(look, done, remove);
+    row.append(title, when, quote, actions);
+    return row;
+  }
+
+  async function reminderAction(id, action) {
+    try {
+      const response = await fetch(`${apiBase}/api/reminders/${encodeURIComponent(id)}/${action}`, {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (!response.ok) statusBox.textContent = "这个待办没处理成功，请稍后重试";
+    } catch (error) {
+      statusBox.textContent = "网络异常，待办没处理成功";
+    }
+    await loadReminders();
+  }
+
+  async function loadReminders() {
+    if (!reminderList) return;
+    try {
+      const response = await fetch(`${apiBase}/api/reminders`, { credentials: "same-origin" });
+      const data = await response.json().catch(() => ({}));
+      const items = (data && data.items) || [];
+      reminderList.replaceChildren(...items.map(reminderItem));
+      if (reminderCount) reminderCount.textContent = String(items.length);
+      if (reminderEmpty) reminderEmpty.hidden = items.length > 0;
+    } catch (error) {
+      if (reminderEmpty) {
+        reminderEmpty.hidden = false;
+        reminderEmpty.textContent = "待办读取失败，刷新页面试试";
+      }
     }
   }
 

@@ -1541,3 +1541,22 @@ body:has(.auth-dialog:not(.hidden)) .agent-ball-wrap{display:none}
 .agent-question-echo{background:#e7f4ee;border:1px solid #cfe3d9;color:#173f36;border-radius:10px;
   padding:9px 12px;font-size:14px;line-height:1.5;margin-bottom:10px;white-space:pre-wrap;}
 .agent-question-echo[hidden]{display:none;}
+
+/* 沟通助手 · 待办分组 */
+.reminder-block{margin-top:14px;border-top:1px solid rgba(23,63,54,.12);padding-top:10px;}
+.reminder-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+.reminder-count{font-size:12px;color:#6b8579;}
+.reminder-empty{font-size:12px;color:#8aa197;margin:0 0 4px;line-height:1.5;}
+.reminder-empty[hidden]{display:none;}
+.reminder-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;}
+.reminder-item{background:#fff;border:1px solid #d8e7df;border-radius:10px;padding:8px 10px;}
+.reminder-item-title{display:block;font-size:13px;color:#173f36;font-weight:600;line-height:1.4;}
+.reminder-item-when{display:block;font-size:12px;color:#6b8579;margin-top:2px;}
+.reminder-item-quote{display:block;font-size:12px;color:#5d7468;background:#f3f8f5;border-radius:6px;
+  padding:6px 8px;margin-top:6px;line-height:1.5;}
+.reminder-item-quote[hidden]{display:none;}
+.reminder-actions{display:flex;gap:6px;margin-top:6px;}
+.reminder-actions button{font-size:12px;padding:3px 8px;border-radius:6px;border:1px solid #cfe3d9;
+  background:#fff;color:#1f6f5c;cursor:pointer;}
+.reminder-actions button:hover{background:#eef7f2;}
+.reminder-actions .danger{color:#a4483f;border-color:#e6cdc9;}

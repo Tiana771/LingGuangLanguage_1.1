@@ -224,6 +224,14 @@
               <label class="sr-only" for="record-search">搜索沟通记录</label>
               <input id="record-search" class="record-search" type="search" placeholder="搜索记录内容" autocomplete="off">
               <ol id="communication-record-list" class="communication-record-list" aria-label="账号沟通记录"></ol>
+              <section class="reminder-block" id="reminder-block" aria-label="待办">
+                <div class="reminder-head">
+                  <span class="section-kicker">待办 <span class="kicker-rule"></span></span>
+                  <span class="reminder-count" id="reminder-count"></span>
+                </div>
+                <p class="reminder-empty" id="reminder-empty">还没有待办。对 AI 助手说“帮我记个待办”。</p>
+                <ol class="reminder-list" id="reminder-list" aria-live="polite"></ol>
+              </section>
               <div class="record-storage-note">沟通记录保存在你的账号中，不保存原始录音。<button class="text-button" id="communication-clear-all" type="button">清空全部记录</button></div>
             </aside>
 
