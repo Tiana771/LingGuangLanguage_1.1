@@ -249,6 +249,10 @@ class MongoStore:
         return self._database()["learning_review_events"]
 
     @property
+    def agent_runs(self):
+        return self._database()["agent_runs"]
+
+    @property
     def knowledge_chunks(self):
         return self._database()[knowledge_collection_name()]
 
@@ -531,6 +535,48 @@ class MongoStore:
                 "dayComplete": day_complete, "repeatToday": mastery["repeat_today"],
                 "masterySuccesses": successes, "masteryRequired": required,
                 "initialRating": initial_rating}
+
+
+    def record_agent_run(self, *, owner_id, run_id, question, answer, tools, rounds,
+                         duration_ms, ok=True):
+        from datetime import datetime, timezone
+
+        document = {
+            "owner_user_id": owner_id or None,
+            "run_id": run_id,
+            "question": str(question or "")[:500],
+            "answer": str(answer or "")[:2000],
+            "tools": [str(name) for name in (tools or [])][:12],
+            "tool_count": len(tools or []),
+            "rounds": int(rounds or 0),
+            "duration_ms": int(duration_ms or 0),
+            "ok": bool(ok),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            self.agent_runs.insert_one(document)
+        except Exception:
+            return False
+        return True
+
+    def list_agent_runs(self, owner_id, limit=20):
+        query = {"owner_user_id": owner_id} if owner_id else {"owner_user_id": None}
+        rows = []
+        try:
+            cursor = self.agent_runs.find(query).sort("created_at", -1).limit(max(1, min(50, limit)))
+        except Exception:
+            return rows
+        for document in cursor:
+            rows.append({
+                "runId": document.get("run_id"),
+                "question": document.get("question"),
+                "answer": document.get("answer"),
+                "tools": document.get("tools") or [],
+                "rounds": document.get("rounds") or 0,
+                "durationMs": document.get("duration_ms") or 0,
+                "createdAt": document.get("created_at"),
+            })
+        return rows
 
     def learning_stats(self, owner_id: str, days: int = 7) -> dict[str, Any]:
         from collections import Counter

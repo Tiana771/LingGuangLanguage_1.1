@@ -26,6 +26,8 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
   const cardsBox = drawer.querySelector("#agent-cards");
   const answerBox = drawer.querySelector("#agent-answer");
   const statusBox = drawer.querySelector("#agent-status");
+  const historyButton = drawer.querySelector("#agent-history");
+  const historyBox = drawer.querySelector("#agent-history");
 
   let running = false;
   let turns = [];
@@ -233,6 +235,65 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
     }
   }
 
+
+  function formatRunTime(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function renderHistory(runs) {
+    if (!runs.length) {
+      historyBox.innerHTML = '<p class="agent-history-empty">还没有记录。问一个问题就会出现在这里。</p>';
+      return;
+    }
+    historyBox.innerHTML = "";
+    runs.forEach((run) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "agent-history-item";
+      const question = document.createElement("span");
+      question.className = "q";
+      question.textContent = run.question || "（未记录问题）";
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      const seconds = ((run.durationMs || 0) / 1000).toFixed(1);
+      const tools = (run.tools || []).length;
+      meta.textContent = `${formatRunTime(run.createdAt)} · ${tools} 次工具调用 · ${seconds} 秒`;
+      const answer = document.createElement("span");
+      answer.className = "a";
+      answer.textContent = run.answer || "";
+      button.append(question, meta, answer);
+      button.addEventListener("click", () => {
+        historyBox.hidden = true;
+        historyButton.textContent = "历史";
+        input.value = run.question || "";
+        input.focus();
+      });
+      historyBox.appendChild(button);
+    });
+  }
+
+  async function toggleHistory() {
+    if (!historyBox.hidden) {
+      historyBox.hidden = true;
+      historyButton.textContent = "历史";
+      return;
+    }
+    historyBox.hidden = false;
+    historyButton.textContent = "收起";
+    historyBox.innerHTML = '<p class="agent-history-empty">加载中…</p>';
+    try {
+      const response = await fetch(`${apiBase}/api/agent/runs`, { credentials: "same-origin" });
+      const data = await response.json();
+      renderHistory((data && data.runs) || []);
+    } catch (error) {
+      historyBox.innerHTML = '<p class="agent-history-empty">读取历史失败，请稍后重试。</p>';
+    }
+  }
+
   async function ask(question) {
     if (running || !question) return;
     running = true;
@@ -282,6 +343,7 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
     }
   }
 
+  historyButton.addEventListener("click", toggleHistory);
   ball.addEventListener("click", toggle);
   closeButton.addEventListener("click", close);
   drawer.addEventListener("keydown", (event) => {

@@ -1832,11 +1832,76 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 model=os.environ.get("DEEP_SEEK_MODEL", "deepseek-chat"),
                 executors=executors,
             )
+            owner = session.get(SESSION_USER_KEY)
+            run_id = uuid4().hex
+            started_at = _agent_time.time()
+
+            def _agent_trace():
+                tools_used = []
+                answer_parts = []
+                rounds = 0
+                ok = True
+                try:
+                    for chunk in events:
+                        yield chunk
+                        name = ""
+                        data_line = ""
+                        for line in str(chunk).splitlines():
+                            if line.startswith("event: "):
+                                name = line[7:].strip()
+                            elif line.startswith("data: "):
+                                data_line = line[6:]
+                        if not data_line:
+                            continue
+                        try:
+                            payload = json.loads(data_line)
+                        except Exception:
+                            continue
+                        if name == "tool_start":
+                            tool_name = str(payload.get("name") or "").strip()
+                            if tool_name:
+                                tools_used.append(tool_name)
+                        elif name == "token":
+                            answer_parts.append(str(payload.get("text") or ""))
+                        elif name == "round":
+                            rounds += 1
+                        elif name == "error":
+                            ok = False
+                except Exception:
+                    ok = False
+                    raise
+                finally:
+                    try:
+                        store().record_agent_run(
+                            owner_id=owner,
+                            run_id=run_id,
+                            question=question,
+                            answer="".join(answer_parts),
+                            tools=tools_used,
+                            rounds=rounds,
+                            duration_ms=int((_agent_time.time() - started_at) * 1000),
+                            ok=ok,
+                        )
+                    except Exception as exc:
+                        app.logger.error("agent run persist failed: %s", type(exc).__name__)
+
             return Response(
-                stream_with_context(events),
+                stream_with_context(_agent_trace()),
                 mimetype="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
+
+        @app.get("/api/agent/runs")
+        def agent_runs():
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return jsonify({"ok": True, "runs": []})
+            try:
+                rows = store().list_agent_runs(owner, limit=20)
+            except Exception as exc:
+                app.logger.error("agent runs list failed: %s", type(exc).__name__)
+                return _json_error("读取历史失败，请稍后重试。", 503)
+            return jsonify({"ok": True, "runs": rows})
 
 
         @app.get("/agent-demo")
