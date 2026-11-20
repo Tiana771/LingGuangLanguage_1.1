@@ -7,6 +7,7 @@ const TOOL_LABELS = {
   get_sign_video: "调取示范视频",
   add_to_plan: "加入今日计划",
   add_to_wordbook: "加入词单",
+  create_wordbook: "新建词单",
   show_big_text: "显示大字",
   get_learning_stats: "看学习记录",
 };
@@ -226,6 +227,10 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
           const isWordbook = payload.name === "add_to_wordbook" || payload.kind === "wordbook";
           labelNode.textContent = isWordbook ? "加入词单：待确认" : "加入今日计划：待确认";
           renderConfirm(row, payload, isWordbook);
+        } else if (payload.name === "create_wordbook") {
+          labelNode.textContent = payload.ok
+            ? `已新建词单：${payload.list || payload.text || ""}`
+            : `新建词单：${payload.error || "失败"}`;
         } else if (payload.name === "add_to_wordbook") {
           labelNode.textContent = `加入词单：${payload.ok ? "已准备" : payload.error || "失败"}`;
         } else {

@@ -39,6 +39,8 @@ SYSTEM_PROMPT = (
     "11. 用户问“我哪些词要复习”“我练得怎么样”时调用 get_learning_stats，用它的返回值回答；返回里 hardWords 为空就说明还没有复习记录，不要编造词。\n"
     "12. 只有用户明确说“加入词单”“新建词单”“放进某个词单”时才调用 add_to_wordbook。\n"
     "13. 用户给了词单名（例如“名字为不准忘”“叫就医常用”）时，必须把名字原样传进 list_name；回答里提到的词单名必须与工具返回的 list 完全一致，不要自己另起名字。\n"
+    "\n14. 用户只要求“建一个词单”“新建词单，名字叫 XX”、并没有指定要加哪个词时，调用 create_wordbook，不要调用 add_to_wordbook。"
+    "\n15. 不要沿用上一轮对话里出现过的词。用户这轮没提具体词，就不要把任何词加进词单或计划。"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -110,6 +112,24 @@ TOOLS: list[dict[str, Any]] = [
                     }
                 },
                 "required": ["term"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_wordbook",
+            "description": "新建一个空词单。用户只说“建一个词单”“新建词单，名字叫 XX”、没有指定要加入哪个词时使用；不要顺手把上一轮提到的词加进去。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "list_name": {
+                        "type": "string",
+                        "description": "词单名称，例如：这个不好记、就医常用。",
+                    }
+                },
+                "required": ["list_name"],
                 "additionalProperties": False,
             },
         },

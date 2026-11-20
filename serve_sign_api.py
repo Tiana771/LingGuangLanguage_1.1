@@ -1721,6 +1721,22 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                     "count": 1, "items": [], "text": "",
                     "message": "已准备好，等待用户确认"}
 
+        def _agent_create_wordbook(list_name):
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return {"ok": False, "error": "需要先登录才能新建词单", "count": 0, "items": []}
+            title = str(list_name or "").strip()[:40]
+            if not title:
+                return {"ok": False, "error": "请提供词单名称", "count": 0, "items": []}
+            try:
+                item = store().create_learning_list(owner, title)
+            except Exception as exc:
+                app.logger.error("agent create wordbook failed: %s", type(exc).__name__)
+                return {"ok": False, "error": "词单暂时无法创建，请稍后重试", "count": 0, "items": []}
+            return {"ok": True, "created": True, "list": item.get("title") or title,
+                    "count": 0, "items": [], "text": "",
+                    "message": f"已新建词单「{item.get('title') or title}」"}
+
         def _agent_add_to_wordbook(term, list_name=""):
             owner = session.get(SESSION_USER_KEY)
             if not owner:
@@ -1851,6 +1867,9 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "search_scene": lambda args: _agent_scene(str(args.get("query") or "").strip()),
                 "get_sign_video": lambda args: _agent_video(str(args.get("term") or "").strip()),
                 "add_to_plan": lambda args: _agent_add_to_plan(str(args.get("term") or "").strip()),
+                "create_wordbook": lambda args: _agent_create_wordbook(
+                    str(args.get("list_name") or "").strip()
+                ),
                 "add_to_wordbook": lambda args: _agent_add_to_wordbook(
                     str(args.get("term") or "").strip(),
                     str(args.get("list_name") or "").strip(),
