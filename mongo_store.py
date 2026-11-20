@@ -1020,6 +1020,27 @@ class MongoStore:
         ).limit(5000))
         return keyword_search(candidates, query, limit)
 
+    def find_entries_by_title_fragment(self, term: str, limit: int = 10) -> list[dict[str, Any]]:
+        """按标题里的字面片段找词条。
+
+        词典标题写成「感谢（谢谢、致谢①） gǎnxiè」这种形式时，用规范化标题做精确匹配
+        会把括号里的别名丢掉，这里直接对 entry_title 做正则，保证「谢谢」也能查到。
+        """
+        term = str(term or "").strip()
+        if not term or len(term) > 20:
+            return []
+        try:
+            cursor = (
+                self.knowledge_chunks.find(
+                    {"entry_title": {"$regex": re.escape(term)}, "review_status": "approved"}
+                )
+                .sort([("book", 1), ("page", 1)])
+                .limit(max(1, min(50, limit)))
+            )
+            return [dict(document) for document in cursor]
+        except Exception:
+            return []
+
     def search_knowledge_exact(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         import re
         from book_knowledge import _canonical_entry_title, _entry_query_term, keyword_search

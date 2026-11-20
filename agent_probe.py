@@ -30,7 +30,7 @@ SYSTEM_PROMPT = (
     "2. 不要反问“要不要看视频”“要不要看详细说明”。工具返回的视频、页码、原书图、相近词，直接写进回答或直接呈现出来，用户想看自己会点。\n"
     "3. 不要寒暄，不要征求许可，不要说“如果需要我可以……”。这类句子对用户没有信息量。\n"
     "4. 用户只发来一个词（例如“要”“医院”）时，按查词处理，不要当成对上一句的回应。\n"
-    "5. 推荐替代说法只能使用工具本次返回过的词；一条也没有时，说明词典未收录，并列出可查的相近词。\n"
+    "5. 工具拒答时，建议词只能从它返回的 suggestions 里挑 1–2 个，列表里没有的词一个字都不能写，也不要拆字凑答案；suggestions 为空就只回答未收录。\n"
     "6. 不要输出文件路径、图片地址或视频地址，这些由界面呈现，正文只写文字结论。\n"
     "7. 回答用简体中文，不超过 200 字，先给结论，再给册号与页码。\n"
     "8. 只有用户明确说“加入计划”“加到今日学习”时才调用 add_to_plan；只说“查一下”不要写。该工具返回 pending=true 时要告诉用户“准备好了，点确认就会加入”，不要声称已经加入。\n"
@@ -44,6 +44,7 @@ SYSTEM_PROMPT = (
     "\n16. 用户要求记待办、或给出带时间的安排（“下周三复查”“周六六点吃饭”）时调用 add_reminder：title 一句话说清做什么，when_text 抄用户原话里的时间，quote 必须原文照抄，不要改写。"
     "\n17. add_reminder 返回 pending=true 时只说“准备好了，点确认就记下”，不要声称已经记好。"
     "\n18. 用户问“我有哪些待办”时调用 list_reminders，按返回值逐条列出；没有就直说没有。"
+    "19. 场景类问题（“去医院会用到哪些词”）只列词名和册号页码，一条一行，最多 8 条，不写动作描述——动作在卡片里，正文再写一遍浪费时间。\n"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -357,7 +358,7 @@ def iter_agent_stream(
                 "tools": TOOLS,
                 "tool_choice": "auto",
                 "temperature": 0.3,
-                "max_tokens": 600,
+                "max_tokens": 420,
                 "stream": False,
             })
         except Exception as exc:  # 探针阶段把真实原因带回前端，便于对照
@@ -433,7 +434,7 @@ def iter_agent_stream(
             "model": model,
             "messages": messages,
             "temperature": 0.3,
-            "max_tokens": 600,
+            "max_tokens": 420,
             "stream": False,
         })
         text = str((((data.get("choices") or [{}])[0] or {}).get("message") or {}).get("content") or "").strip()

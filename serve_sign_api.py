@@ -1614,10 +1614,58 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "images": (source.get("images") or [])[:2],
             }
 
-        def _agent_lookup(term):
+        from book_rag import lookup as _rag_lookup, search as _rag_search
+
+        def _warm_rag_index():
+            # 词典六千多条，读进内存要几秒；启动时预热，避免第一个提问吃这个延迟。
+            try:
+                from book_rag import load_index
+                rows = load_index(store())
+                app.logger.info("agent rag index warmed: %s entries", len(rows))
+            except Exception as exc:
+                app.logger.error("agent rag index warm up failed: %s", type(exc).__name__)
+
+        import threading as _agent_threading
+        _agent_threading.Thread(target=_warm_rag_index, name="rag-warm", daemon=True).start()
+
+        def _agent_rag_kwargs():
             repository = store()
-            hits = repository.search_knowledge_keywords(term, limit=3)
-            items = [_agent_public_item(item) for item in hits[:3]]
+            kwargs = {
+                "planner": None,
+                "selector": None,
+                "min_score": _book_similarity_min_score(),
+                "top_k": 5,
+                "scene_top_k": 12,
+            }
+            if (os.environ.get("QWEN_API_KEY") or _book_api_key()):
+                kwargs["planner"] = _qwen_knowledge_plan
+                kwargs["selector"] = _qwen_select_knowledge
+            index = knowledge_index_name()
+            if _book_external_allowed() and _book_api_key() and index:
+                try:
+                    if repository.has_knowledge_vector_index(index):
+                        kwargs["embedder"] = lambda texts: _book_embeddings(list(texts))
+                        kwargs["vector_search"] = (
+                            lambda vector: repository.search_knowledge_vectors(vector, index, limit=20)
+                        )
+                except Exception as exc:
+                    app.logger.error("agent vector readiness check failed: %s", type(exc).__name__)
+            return repository, kwargs
+
+        def _agent_lookup(term):
+            repository, kwargs = _agent_rag_kwargs()
+            result = _rag_lookup(repository, term)
+            items = []
+            for item in result.items[:3]:
+                cited = item.as_dict()
+                items.append({
+                    "title": cited["title"],
+                    "book": cited["book"],
+                    "page": cited["page"],
+                    "text": cited["text"][:600],
+                    "images": (cited["images"] or [])[:2],
+                    "citation": f"{cited['book']} 第{cited['page']}页" if cited["page"] else cited["book"],
+                })
             video = _agent_video(term)
             if items and video.get("items"):
                 demo = video["items"][0]
@@ -1626,46 +1674,55 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                     "video_url": demo.get("video_url"),
                     "sign_description": demo.get("text"),
                 }
-            return {
+            payload = {
                 "ok": True,
                 "term": term,
                 "count": len(items),
                 "items": items,
             }
+            if not items:
+                payload["refused"] = True
+                payload["suggestions"] = result.suggestions
+                payload["message"] = result.message
+            return payload
 
         def _agent_scene(query):
-            repository = store()
-            collected = []
-            seen = set()
-
-            def take(found):
-                for item in found:
-                    key = str(item.get("_id", ""))
-                    if key and key not in seen:
-                        seen.add(key)
-                        collected.append(item)
-
-            take(repository.search_knowledge_exact(query, limit=5))
-            for term in _fallback_knowledge_plan(query).get("search_terms") or []:
-                take(repository.search_knowledge_keywords(term, limit=8))
-            take(repository.search_knowledge_keywords(query, limit=8))
-            # 关键词已经够用就不走向量：向量要逐条请求 embedding，单次约 2 秒。
-            if len(collected) < 6 and _book_external_allowed() and _book_api_key() and knowledge_index_name():
-                try:
-                    if repository.has_knowledge_vector_index(knowledge_index_name()):
-                        for vector in _book_embeddings([query]):
-                            take([
-                                item
-                                for item in repository.search_knowledge_vectors(
-                                    vector, knowledge_index_name(), limit=12
-                                )
-                                if isinstance(item.get("score"), (int, float))
-                                and item["score"] >= min(_book_similarity_min_score(), 0.42)
-                            ])
-                except Exception as exc:
-                    app.logger.error("agent scene vector search failed: %s", type(exc).__name__)
-            items = [_agent_public_item(item) for item in collected[:12]]
-            return {"ok": True, "query": query, "count": len(items), "items": items}
+            repository, kwargs = _agent_rag_kwargs()
+            # 场景检索走词表 + 内存索引，几十毫秒；不让模型先做一次查询规划，
+            # 那一步要十几秒，用户等不起，而按场景词表展开已经够用。
+            # search_scene 被调用就一定是场景查询：用常量规划器把意图钉死，
+            # 否则模型常把参数缩成「去医院看病」，丢掉「会用到哪些词」这类场景标记。
+            kwargs["planner"] = lambda _question: {"intent": "scenario"}
+            kwargs["selector"] = None
+            result = _rag_search(repository, query, **kwargs)
+            # 单字词条（「挂②」「眼」）在场景列表里只是噪声，不进结果。
+            clean_items = [item for item in result.items
+                           if len(re.sub(r"[①②③④⑤⑥⑦⑧⑨⑩0-9]", "", item.title.split(" ")[0])) > 1]
+            items = []
+            for item in clean_items[:12]:
+                cited = item.as_dict()
+                items.append({
+                    "title": cited["title"],
+                    "book": cited["book"],
+                    "page": cited["page"],
+                    "text": cited["text"][:400],
+                    "images": (cited["images"] or [])[:1],
+                    "reason": cited["reason"],
+                    "citation": f"{cited['book']} 第{cited['page']}页" if cited["page"] else cited["book"],
+                })
+            payload = {
+                "ok": True,
+                "query": query,
+                "count": len(items),
+                "items": items,
+                "topic": result.plan.get("topic", ""),
+                "methods": result.methods,
+            }
+            if not items:
+                payload["refused"] = True
+                payload["suggestions"] = result.suggestions
+                payload["message"] = result.message
+            return payload
 
         def _agent_video(term):
             wanted = str(term or "").strip()
