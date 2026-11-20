@@ -1721,6 +1721,39 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                     "count": 1, "items": [], "text": "",
                     "message": "已准备好，等待用户确认"}
 
+        def _agent_add_reminder(title, when_text="", when_iso="", quote=""):
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return {"ok": False, "error": "需要先登录才能记待办", "count": 0, "items": []}
+            text = str(title or "").strip()[:120]
+            if not text:
+                return {"ok": False, "error": "没有要记的事", "count": 0, "items": []}
+            action_id = _agent_uuid4().hex[:12]
+            _AGENT_STAGED[action_id] = {
+                "kind": "reminder", "title": text,
+                "when_text": str(when_text or "").strip()[:60],
+                "when_iso": str(when_iso or "").strip()[:40],
+                "quote": str(quote or "").strip()[:200],
+                "owner": owner, "at": _agent_time.time(),
+            }
+            return {"ok": True, "pending": True, "action_id": action_id, "term": text,
+                    "kind": "reminder", "when": str(when_text or "").strip(),
+                    "count": 1, "items": [], "text": "",
+                    "message": f"已准备好，确认后会记下「{text}」"}
+
+        def _agent_list_reminders():
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return {"ok": False, "error": "需要先登录才能看待办", "count": 0, "items": []}
+            try:
+                rows = store().list_reminders(owner, limit=8)
+            except Exception as exc:
+                app.logger.error("agent list reminders failed: %s", type(exc).__name__)
+                return {"ok": False, "error": "待办暂时读不到", "count": 0, "items": []}
+            items = [{"title": row.get("title"), "when": row.get("whenText") or ""} for row in rows]
+            return {"ok": True, "count": len(items), "items": items,
+                    "titles": [item["title"] for item in items[:6]], "text": "", "message": ""}
+
         def _agent_create_wordbook(list_name):
             owner = session.get(SESSION_USER_KEY)
             if not owner:
@@ -1816,6 +1849,20 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 return _json_error("操作已失效，请重新发起。", 410)
             if _agent_time.time() - staged.get("at", 0) > 300:
                 return _json_error("操作已超时，请重新发起。", 410)
+            if staged["kind"] == "reminder":
+                try:
+                    saved = store().save_reminder(
+                        owner, title=staged["title"], when_text=staged.get("when_text", ""),
+                        when_iso=staged.get("when_iso", ""), quote=staged.get("quote", ""),
+                    )
+                except Exception as exc:
+                    app.logger.error("agent reminder commit failed: %s", type(exc).__name__)
+                    return _json_error("记待办失败，请稍后重试。", 503)
+                if not saved:
+                    return _json_error("记待办失败，请稍后重试。", 503)
+                return jsonify({"ok": True, "term": staged["title"], "kind": "reminder",
+                                "list": saved.get("whenText") or "", "added": 1,
+                                "alreadyPresent": 0})
             if staged["kind"] == "wordbook":
                 try:
                     result = store().batch_save_learning_entries(
@@ -1867,6 +1914,13 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "search_scene": lambda args: _agent_scene(str(args.get("query") or "").strip()),
                 "get_sign_video": lambda args: _agent_video(str(args.get("term") or "").strip()),
                 "add_to_plan": lambda args: _agent_add_to_plan(str(args.get("term") or "").strip()),
+                "add_reminder": lambda args: _agent_add_reminder(
+                    str(args.get("title") or "").strip(),
+                    str(args.get("when_text") or "").strip(),
+                    str(args.get("when_iso") or "").strip(),
+                    str(args.get("quote") or "").strip(),
+                ),
+                "list_reminders": lambda args: _agent_list_reminders(),
                 "create_wordbook": lambda args: _agent_create_wordbook(
                     str(args.get("list_name") or "").strip()
                 ),

@@ -41,6 +41,9 @@ SYSTEM_PROMPT = (
     "13. 用户给了词单名（例如“名字为不准忘”“叫就医常用”）时，必须把名字原样传进 list_name；回答里提到的词单名必须与工具返回的 list 完全一致，不要自己另起名字。\n"
     "\n14. 用户只要求“建一个词单”“新建词单，名字叫 XX”、并没有指定要加哪个词时，调用 create_wordbook，不要调用 add_to_wordbook。"
     "\n15. 不要沿用上一轮对话里出现过的词。用户这轮没提具体词，就不要把任何词加进词单或计划。"
+    "\n16. 用户要求记待办、或给出带时间的安排（“下周三复查”“周六六点吃饭”）时调用 add_reminder：title 一句话说清做什么，when_text 抄用户原话里的时间，quote 必须原文照抄，不要改写。"
+    "\n17. add_reminder 返回 pending=true 时只说“准备好了，点确认就记下”，不要声称已经记好。"
+    "\n18. 用户问“我有哪些待办”时调用 list_reminders，按返回值逐条列出；没有就直说没有。"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -114,6 +117,32 @@ TOOLS: list[dict[str, Any]] = [
                 "required": ["term"],
                 "additionalProperties": False,
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_reminder",
+            "description": "把一句话里提到的承诺或安排记成待办（例如“下周三上午复查”“周六六点吃饭”）。用户要求记下来、提醒我时使用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "一句话说清要做的事，例如：去医院复查"},
+                    "when_text": {"type": "string", "description": "用户原话里的时间，例如：下周三上午。没有就留空。"},
+                    "when_iso": {"type": "string", "description": "能确定的话给出 ISO 时间，例如 2026-11-25T09:00:00；不确定就留空。"},
+                    "quote": {"type": "string", "description": "这句话在原文里的片段，用于核对，必须原文照抄。"}
+                },
+                "required": ["title", "quote"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_reminders",
+            "description": "列出用户还没完成的待办。用户问“我有哪些待办”“记了什么”时使用。",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
     },
     {

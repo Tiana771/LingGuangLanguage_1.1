@@ -8,11 +8,13 @@ const TOOL_LABELS = {
   add_to_plan: "加入今日计划",
   add_to_wordbook: "加入词单",
   create_wordbook: "新建词单",
+  add_reminder: "记待办",
+  list_reminders: "看待办",
   show_big_text: "显示大字",
   get_learning_stats: "看学习记录",
 };
 
-const WRITE_TOOLS = new Set(["add_to_plan", "add_to_wordbook", "show_big_text"]);
+const WRITE_TOOLS = new Set(["add_to_plan", "add_to_wordbook", "add_reminder", "show_big_text"]);
 const SEP = String.fromCharCode(10, 10);
 
 export function initializeAgentPanel({ apiBase = "" } = {}) {
@@ -137,7 +139,10 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
         label.textContent = `加入失败：${data.error || `HTTP ${response.status}`}`;
         return;
       }
-      if (data.kind === "wordbook") {
+      if (data.kind === "reminder") {
+        label.textContent = `已记下：${data.term}${data.list ? `（${data.list}）` : ""}`;
+        statusBox.textContent = "已完成 · 到时间前会出现在待办里";
+      } else if (data.kind === "wordbook") {
         label.textContent = data.alreadyPresent
           ? `「${data.term}」已在词单「${data.list}」里`
           : `已把「${data.term}」加入词单「${data.list}」`;
@@ -154,17 +159,19 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
     }
   }
 
-  function renderConfirm(row, payload, isWordbook = false) {
+  function renderConfirm(row, payload, isWordbook = false, isReminder = false) {
     const bar = document.createElement("div");
     bar.className = "agent-confirm";
     const text = document.createElement("span");
-    text.textContent = isWordbook
-      ? `要把「${payload.term}」加入词单「${payload.list || "AI 词单"}」吗？`
-      : `要把「${payload.term}」加入今日计划吗？`;
+    text.textContent = isReminder
+      ? `要把「${payload.term}」记成待办吗？${payload.when ? `（${payload.when}）` : ""}`
+      : isWordbook
+        ? `要把「${payload.term}」加入词单「${payload.list || "AI 词单"}」吗？`
+        : `要把「${payload.term}」加入今日计划吗？`;
     const yes = document.createElement("button");
     yes.type = "button";
     yes.className = "agent-confirm-yes";
-    yes.textContent = isWordbook ? "确认加入词单" : "确认加入";
+    yes.textContent = isReminder ? "确认记下" : isWordbook ? "确认加入词单" : "确认加入";
     const no = document.createElement("button");
     no.type = "button";
     no.className = "agent-confirm-no";
@@ -225,8 +232,10 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
           labelNode.textContent = shown ? `已显示大字：${payload.text}` : "未能显示大字";
         } else if (payload.pending && payload.action_id) {
           const isWordbook = payload.name === "add_to_wordbook" || payload.kind === "wordbook";
-          labelNode.textContent = isWordbook ? "加入词单：待确认" : "加入今日计划：待确认";
-          renderConfirm(row, payload, isWordbook);
+          const isReminder = payload.name === "add_reminder" || payload.kind === "reminder";
+          labelNode.textContent = isReminder ? "记待办：待确认"
+            : isWordbook ? "加入词单：待确认" : "加入今日计划：待确认";
+          renderConfirm(row, payload, isWordbook, isReminder);
         } else if (payload.name === "create_wordbook") {
           labelNode.textContent = payload.ok
             ? `已新建词单：${payload.list || payload.text || ""}`

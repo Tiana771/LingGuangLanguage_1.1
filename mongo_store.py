@@ -253,6 +253,47 @@ class MongoStore:
         return self._database()["agent_runs"]
 
     @property
+    def reminders(self):
+        return self._database()["reminders"]
+
+    def save_reminder(self, owner_id, *, title, when_text="", when_iso="", quote="", source="agent"):
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        document = {
+            "owner_user_id": owner_id,
+            "reminder_id": str(uuid4()),
+            "title": str(title or "")[:120],
+            "when_text": str(when_text or "")[:60],
+            "when_iso": str(when_iso or "")[:40],
+            "quote": str(quote or "")[:200],
+            "source": source,
+            "status": "open",
+            "created_at": now,
+            "updated_at": now,
+        }
+        try:
+            self.reminders.insert_one(document)
+        except Exception:
+            return None
+        return {"id": document["reminder_id"], "title": document["title"],
+                "whenText": document["when_text"], "whenIso": document["when_iso"]}
+
+    def list_reminders(self, owner_id, limit=8):
+        rows = []
+        try:
+            cursor = self.reminders.find(
+                {"owner_user_id": owner_id, "status": "open"}
+            ).sort("created_at", -1).limit(max(1, min(20, limit)))
+        except Exception:
+            return rows
+        for document in cursor:
+            rows.append({"title": document.get("title"), "whenText": document.get("when_text"),
+                         "whenIso": document.get("when_iso"), "quote": document.get("quote"),
+                         "createdAt": document.get("created_at")})
+        return rows
+
+    @property
     def knowledge_chunks(self):
         return self._database()[knowledge_collection_name()]
 
