@@ -1826,7 +1826,7 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
             if not text:
                 return {"ok": False, "error": "没有给出要查的内容", "count": 0, "items": []}
             try:
-                rows = repository.search_conversations(owner, text, limit=5)
+                rows = store().search_conversations(owner, text, limit=5)
             except Exception:
                 rows = []
             items = [{
