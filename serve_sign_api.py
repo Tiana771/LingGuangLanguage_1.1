@@ -1818,6 +1818,26 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                     "count": 1, "items": [], "text": "",
                     "message": "已准备好，等待用户确认"}
 
+        def _agent_search_records(query):
+            owner = session.get(SESSION_USER_KEY)
+            if not owner:
+                return {"ok": False, "error": "需要先登录才能查沟通记录", "count": 0, "items": []}
+            text = str(query or "").strip()[:60]
+            if not text:
+                return {"ok": False, "error": "没有给出要查的内容", "count": 0, "items": []}
+            try:
+                rows = repository.search_conversations(owner, text, limit=5)
+            except Exception:
+                rows = []
+            items = [{
+                "record": row.get("conversationTitle"),
+                "block": row.get("blockTitle"),
+                "date": str(row.get("createdAt") or "")[:10],
+                "text": str(row.get("originalText") or "")[:300],
+            } for row in rows]
+            return {"ok": True, "query": text, "count": len(items), "items": items,
+                    "message": "" if items else "沟通记录里没有找到相关的内容。"}
+
         def _agent_add_reminder(title, when_text="", when_iso="", quote=""):
             owner = session.get(SESSION_USER_KEY)
             if not owner:
@@ -2010,6 +2030,7 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "lookup_term": lambda args: _agent_lookup(str(args.get("term") or "").strip()),
                 "search_scene": lambda args: _agent_scene(str(args.get("query") or "").strip()),
                 "get_sign_video": lambda args: _agent_video(str(args.get("term") or "").strip()),
+                "search_records": lambda args: _agent_search_records(str(args.get("query") or "").strip()),
                 "add_to_plan": lambda args: _agent_add_to_plan(str(args.get("term") or "").strip()),
                 "add_reminder": lambda args: _agent_add_reminder(
                     str(args.get("title") or "").strip(),

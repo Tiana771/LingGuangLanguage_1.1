@@ -33,9 +33,10 @@ export function initializeAgentPanel({ apiBase = "" } = {}) {
   const historyButton = drawer.querySelector("#agent-history-toggle");
   const historyBox = drawer.querySelector("#agent-history");
   const questionEcho = drawer.querySelector("#agent-question-echo");
-  const reminderList = drawer.querySelector("#reminder-list");
-  const reminderCount = drawer.querySelector("#reminder-count");
-  const reminderEmpty = drawer.querySelector("#reminder-empty");
+  // 待办块在沟通助手的左侧记录栏，不在抽屉内部。
+  const reminderList = document.querySelector("#reminder-list");
+  const reminderCount = document.querySelector("#reminder-count");
+  const reminderEmpty = document.querySelector("#reminder-empty");
 
   let running = false;
   let turns = [];

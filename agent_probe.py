@@ -45,6 +45,8 @@ SYSTEM_PROMPT = (
     "\n17. add_reminder 返回 pending=true 时只说“准备好了，点确认就记下”，不要声称已经记好。"
     "\n18. 用户问“我有哪些待办”时调用 list_reminders，按返回值逐条列出；没有就直说没有。"
     "19. 场景类问题（“去医院会用到哪些词”）只列词名和册号页码，一条一行，最多 8 条，不写动作描述——动作在卡片里，正文再写一遍浪费时间。\n"
+    "20. 用户问“我周五要干嘛”“我之前说过什么”“我有哪些安排”这类回忆性问题时，调用 search_records 检索沟通记录，再结合 list_reminders 一起回答；不要只回答待办里没有。\n"
+    "21. search_records 返回的是原话片段，回答时说明它出自哪条记录、哪一天，不要改写成别的意思。\n"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -98,6 +100,24 @@ TOOLS: list[dict[str, Any]] = [
                     }
                 },
                 "required": ["term"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_records",
+            "description": "在用户自己的沟通记录里按关键词找原话。用户问“我之前说过什么”“我周五要干嘛”时使用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "要检索的关键词或短句，例如：周五、吃饭、复查。不要带「我」「帮我」这类虚词。",
+                    }
+                },
+                "required": ["query"],
                 "additionalProperties": False,
             },
         },
