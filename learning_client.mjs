@@ -271,9 +271,18 @@ function renderLearningCard() {
     const left = Math.max(0, Number(entry.masteryRequired || 0) - Number(entry.masterySuccesses || 0));
     card.append(element("p", "learning-mastery-progress", `这个词还需要连续答对 ${left} 次`));
   }
+  const revealRow = element("div", "learning-action-row");
   const reveal = element("button", "button button-primary learning-reveal", "查看动作说明");
   reveal.type = "button";
-  card.append(reveal);
+  revealRow.append(reveal);
+  const practice = element("button", "button learning-practice", "跟我做");
+  practice.type = "button";
+  practice.addEventListener("click", () => {
+    if (window.linguangPractice?.open) window.linguangPractice.open(entry);
+    else status() && (status().textContent = "跟练模块还没有加载完成，稍后再试。");
+  });
+  revealRow.append(practice);
+  card.append(revealRow);
   const details = element("div", "learning-answer hidden");
   details.append(element("p", "learning-original-text", entry.text || "词条暂时没有文字说明。"));
   appendImages(details, entry);

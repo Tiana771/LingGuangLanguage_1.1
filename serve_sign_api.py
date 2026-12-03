@@ -26,6 +26,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from mongo_store import MongoStore, knowledge_collection_name, knowledge_index_name
 from sign_baseline import predict_sequence
+from practice_eval import evaluate_practice
 from book_knowledge import MEDIA_DIR
 from model_audit import ModelCallAudit
 
@@ -43,6 +44,7 @@ PUBLIC_ROOT_FILES = frozenset({
     "communication_assistant.mjs", "deepseek_stream.mjs", "learning_client.mjs",
     "prediction_smoother.mjs", "recognition_session.mjs", "speech_output.mjs",
     "speech_retry.mjs", "transcript_blocks.mjs", "transcript_segments.mjs", "agent_panel.mjs",
+    "practice_client.mjs",
     "book_review_report.json",
 })
 PUBLIC_ASSET_FILES = frozenset({
@@ -1067,6 +1069,47 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                         "masterySuccesses": result.get("masterySuccesses", progress.get("day_session_successes", 0)),
                         "masteryRequired": result.get("masteryRequired", progress.get("day_session_required", 0)),
                         "initialRating": result.get("initialRating", progress.get("day_session_initial_rating"))})
+
+    @app.post("/api/learning/practice")
+    def learning_practice():
+        """跟练打分：一次练习动作是否达到目标词。只记录，不改复习排程。"""
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return _json_error("练习数据格式无效。", 400)
+        entry_id, target, event_id = payload.get("entryId"), payload.get("target"), payload.get("eventId")
+        if not isinstance(entry_id, str) or not entry_id or len(entry_id) > 160:
+            return _json_error("词条编号无效。", 400)
+        if not isinstance(target, str) or not target.strip() or len(target) > 40:
+            return _json_error("目标词无效。", 400)
+        if not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", event_id):
+            return _json_error("练习编号无效，请重新提交。", 400)
+        if bundle is None:
+            return _json_error("识别模型尚未加载，暂时不能跟练。", 503)
+        entry = store().find_learning_entry(entry_id)
+        if not entry:
+            return _json_error("没有找到这个已审核词条。", 404)
+        try:
+            evaluation = evaluate_practice(
+                target.strip(), payload.get("sequence"), bundle,
+                threshold=selected_threshold,
+                margin_threshold=rejection_config["top2_margin_threshold"],
+                min_selected_frames=rejection_config["min_selected_frames"],
+                demo={"video": entry.get("video_url"), "description": entry.get("text") or ""},
+            )
+        except (TypeError, ValueError):
+            return _json_error("动作数据无效，请重新练习。", 400)
+        try:
+            store().record_practice_attempt(
+                owner_id=session[SESSION_USER_KEY], entry_id=entry_id, target=target.strip(),
+                predicted=evaluation.get("predicted"), confidence=evaluation.get("confidence") or 0.0,
+                passed=bool(evaluation.get("passed")), fail_reason=evaluation.get("reason") or "",
+                event_id=event_id,
+            )
+        except Exception as exc:  # 记录失败不影响这次练习的反馈
+            app.logger.error("practice record failed: %s", type(exc).__name__)
+        print(f"[practice] target={target} predicted={evaluation.get('predicted')} "
+              f"confidence={evaluation.get('confidence')} reason={evaluation.get('reason')}", flush=True)
+        return jsonify({"evaluation": evaluation})
 
     @app.get("/api/reminders")
     def list_reminders_api():

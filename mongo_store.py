@@ -600,6 +600,39 @@ class MongoStore:
                 "initialRating": initial_rating}
 
 
+    def record_practice_attempt(self, *, owner_id: str, entry_id: str, target: str,
+                                predicted, confidence: float, passed: bool,
+                                fail_reason: str, event_id: str):
+        """记录一次跟练尝试。只写事件，不改复习排程。"""
+        from datetime import datetime, timezone
+
+        from pymongo.errors import DuplicateKeyError
+
+        entry = self.find_learning_entry(entry_id)
+        if not entry:
+            return None
+        now = datetime.now(timezone.utc)
+        document = {
+            "owner_user_id": owner_id,
+            "event_id": event_id,
+            "entry_id": entry_id,
+            "entry_title": entry["title"],
+            "rating": "practice",
+            "target_term": target,
+            "predicted": predicted,
+            "confidence": float(confidence or 0.0),
+            "passed": bool(passed),
+            "fail_reason": fail_reason,
+            "reviewed_at": now.isoformat(),
+            "session_date": now.astimezone(CHINA_TIMEZONE).date().isoformat(),
+            "processed": True,
+        }
+        try:
+            self.learning_events.insert_one(document)
+        except DuplicateKeyError:
+            return {"duplicate": True, "entry": entry}
+        return {"duplicate": False, "entry": entry}
+
     def record_agent_run(self, *, owner_id, run_id, question, answer, tools, rounds,
                          duration_ms, ok=True):
         from datetime import datetime, timezone

@@ -6,6 +6,7 @@ import { initializeSpeechOutput } from "./speech_output.mjs";
 import { initializeAuth } from "./auth_client.mjs";
 import { initializeLearning } from "./learning_client.mjs";
 import { initializeAgentPanel } from "./agent_panel.mjs";
+import { initializePractice } from "./practice_client.mjs";
 
 const modes = {
   recognize: { title: "手语识别", description: "在画面中比划，查看系统识别到的手语词汇。" },
@@ -1023,6 +1024,7 @@ renderKnowledgeHistory();
 checkModel();
 initializeSpeechOutput();
 initializeAgentPanel({ apiBase: API_BASE });
+initializePractice({ apiBase: API_BASE });
 let communicationInitialized = false;
 let learningInitialized = false;
 window.linguangNavigate = setMode;

@@ -1560,3 +1560,20 @@ body:has(.auth-dialog:not(.hidden)) .agent-ball-wrap{display:none}
   background:#fff;color:#1f6f5c;cursor:pointer;}
 .reminder-actions button:hover{background:#eef7f2;}
 .reminder-actions .danger{color:#a4483f;border-color:#e6cdc9;}
+
+.learning-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.learning-practice {
+  background: #ffffff;
+  border: 1px solid #9ecdc0;
+  color: #175a49;
+}
+
+.learning-practice:hover {
+  background: #eaf7f2;
+}
