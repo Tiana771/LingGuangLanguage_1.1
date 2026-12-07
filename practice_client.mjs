@@ -3,6 +3,10 @@
 
 import { FRAME_COUNT, frameFeatures, taskHandednessToTrainingLabel } from "./camera_features.mjs";
 
+// 只有实时识别能认的词才谈得上"跟练"。词表从接口读，不在前端写死。
+let VOCAB = new Set();
+let VOCAB_READY = false;
+
 const STATE = {
   apiBase: "",
   landmarker: null,
@@ -34,7 +38,7 @@ function ensureStyle() {
 .practice-close{border:0;background:transparent;color:#5b7c74;font-size:14px;cursor:pointer;padding:4px 6px;}
 .practice-close:hover{color:#123c34;}
 .practice-stage{position:relative;border-radius:14px;overflow:hidden;background:#0f2f29;aspect-ratio:4/3;}
-.practice-video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);}
+.practice-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);background:#0f2f29;}
 .practice-countdown{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
   font-size:76px;font-weight:700;color:#eafff7;text-shadow:0 6px 24px rgba(0,0,0,.45);pointer-events:none;}
 .practice-progress{position:absolute;left:0;right:0;bottom:0;height:6px;background:rgba(255,255,255,.16);}
@@ -155,7 +159,8 @@ function buildLayer(entry, layers) {
 }
 
 async function collectFrames(session, landmarker) {
-  const { video, canvas, ctx, layers } = session;
+  const { video, canvas, ctx } = session;
+  const layers = session.layers;
   return new Promise((resolve, reject) => {
     const frames = [];
     let finished = false;
@@ -226,7 +231,7 @@ function renderResult(layers, evaluation, entry) {
 }
 
 async function runPractice(entry, layers) {
-  const session = { closed: false, layer: layers.layer, video: layers.video,
+  const session = { closed: false, layer: layers.layer, layers, video: layers.video,
     canvas: document.createElement("canvas") };
   session.ctx = session.canvas.getContext("2d");
   STATE.session = session;
@@ -237,7 +242,15 @@ async function runPractice(entry, layers) {
     });
     session.stream = stream;
     layers.video.srcObject = stream;
+    layers.video.muted = true;
+    layers.video.playsInline = true;
     await layers.video.play().catch(() => {});
+    await new Promise((resolve) => {
+      if (layers.video.videoWidth) return resolve();
+      const done = () => resolve();
+      layers.video.addEventListener("loadedmetadata", done, { once: true });
+      setTimeout(done, 1500);
+    });
     layers.copy.textContent = COPY.idle;
 
     const landmarker = await loadLandmarker();
@@ -258,7 +271,12 @@ async function runPractice(entry, layers) {
       || `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
     const response = await window.linguangRequest("/api/learning/practice", {
       method: "POST",
-      body: JSON.stringify({ entryId: entry.id, target: entry.title, eventId, sequence: frames }),
+      body: JSON.stringify({
+        entryId: entry.id,
+        target: matchLabel(entry.title) || baseWord(entry.title),
+        eventId,
+        sequence: frames,
+      }),
     });
     if (session.closed) return;
     layers.copy.textContent = "这次练习的判定结果：";
@@ -278,7 +296,7 @@ async function runPractice(entry, layers) {
 }
 
 export function openPractice(entry) {
-  if (!entry || !entry.id || !entry.title) return;
+  if (!entry || !entry.title) return;
   ensureStyle();
   closePractice();
   const layers = {};
@@ -286,7 +304,49 @@ export function openPractice(entry) {
   runPractice(entry, layers);
 }
 
+function baseWord(title) {
+  return String(title || "")
+    .split(" ")[0]
+    .replace(/[（(].*$/, "")
+    .trim();
+}
+
+// 词条名可能是"感谢（谢谢、致谢①） gǎnxiè"这种规范名，模型认的反倒是括注里的常用说法。
+// 所以先在整串里找词表里的词，找不到再退回主词比较。
+function matchLabel(title) {
+  if (!VOCAB_READY) return "";
+  const text = String(title || "");
+  const base = baseWord(text);
+  if (VOCAB.has(base)) return base;
+  for (const label of VOCAB) {
+    if (label && text.includes(label)) return label;
+  }
+  return "";
+}
+
+export function supportsPractice(title) {
+  return Boolean(matchLabel(title));
+}
+
+async function loadVocabulary(apiBase) {
+  try {
+    const response = await fetch(`${apiBase}/api/health`, { credentials: "same-origin" });
+    if (!response.ok) return;
+    const payload = await response.json();
+    const labels = Array.isArray(payload?.labels) ? payload.labels : [];
+    VOCAB = new Set(labels.map((label) => String(label).trim()).filter(Boolean));
+    VOCAB_READY = VOCAB.size > 0;
+  } catch (error) {
+    VOCAB_READY = false;
+  }
+}
+
 export function initializePractice({ apiBase }) {
   STATE.apiBase = apiBase || "";
-  window.linguangPractice = { open: openPractice, close: closePractice };
+  window.linguangPractice = {
+    open: openPractice,
+    close: closePractice,
+    supports: supportsPractice,
+  };
+  loadVocabulary(STATE.apiBase);
 }

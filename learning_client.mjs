@@ -3,6 +3,7 @@ let activeView = "today";
 let initialized = false;
 let todayQueue = [];
 let cardIndex = 0;
+let queueFilter = "all";
 let statsDays = 7;
 let detailReturnScrollY = 0;
 let detailReturnLabel = "返回学习";
@@ -245,15 +246,102 @@ async function loadToday() {
     $("#learning-completed").textContent = counts.completed || 0;
     $("#learning-daily-target").value = String(data.settings?.dailyNewTarget || 5);
     $("#learning-queue-summary").textContent = `待复习 ${counts.due || 0} 个 · 新词 ${counts.new || 0} 个`;
+    queueFilter = "all";
     renderLearningCard();
   } catch (error) {
     area.replaceChildren(element("div", "learning-empty", error.message));
   }
 }
 
+
+function displayWord(title) {
+  return String(title || "").split(" ")[0];
+}
+
+function matchesFilter(entry) {
+  if (queueFilter === "all") return true;
+  return queueFilter === "new" ? Boolean(entry.isNew) : !entry.isNew;
+}
+
+function startWithFilter(filter) {
+  queueFilter = filter;
+  const index = todayQueue.findIndex((item) => matchesFilter(item));
+  if (index < 0) return;
+  cardIndex = index;
+  renderLearningCard();
+}
+
+function jumpToCard(index) {
+  if (index < 0 || index >= todayQueue.length) return;
+  cardIndex = index;
+  renderLearningCard();
+}
+
+function advanceCard() {
+  for (let offset = 1; offset <= todayQueue.length; offset += 1) {
+    const index = cardIndex + offset;
+    if (index >= todayQueue.length) break;
+    if (matchesFilter(todayQueue[index])) {
+      cardIndex = index;
+      renderLearningCard();
+      return;
+    }
+  }
+  cardIndex = todayQueue.length;
+  renderLearningCard();
+}
+
+// 今日队列一览：新词/旧词两组，点分组从头开始，点单词直接跳到那张卡片。
+function renderQueuePanel() {
+  const panel = $("#learning-queue-panel");
+  if (!panel) return;
+  if (!todayQueue.length) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  panel.replaceChildren();
+  const groups = [
+    { filter: "new", title: "新词", rows: [] },
+    { filter: "review", title: "旧词", rows: [] },
+  ];
+  todayQueue.forEach((entry, index) => {
+    groups[entry.isNew ? 0 : 1].rows.push({ entry, index });
+  });
+  groups.forEach((group) => {
+    const box = element("div", "queue-group");
+    const head = element("div", "queue-head");
+    head.append(element("strong", "queue-title", group.title));
+    head.append(element("span", "queue-count", `${group.rows.length} 个`));
+    if (group.rows.length) {
+      const start = element("button", "text-button queue-start", `从${group.title}开始`);
+      start.type = "button";
+      start.addEventListener("click", () => startWithFilter(group.filter));
+      head.append(start);
+    }
+    box.append(head);
+    const chips = element("div", "queue-chips");
+    if (!group.rows.length) chips.append(element("span", "queue-empty", "这一组暂时没有"));
+    group.rows.forEach(({ entry, index }) => {
+      const chip = element("button", `queue-chip${index === cardIndex ? " is-current" : ""}`, displayWord(entry.title));
+      chip.type = "button";
+      chip.title = entry.title;
+      chip.addEventListener("click", () => jumpToCard(index));
+      chips.append(chip);
+    });
+    box.append(chips);
+    panel.append(box);
+  });
+}
+
 function renderLearningCard() {
   const area = $("#learning-card-area");
   area.replaceChildren();
+  renderQueuePanel();
+  if (queueFilter !== "all" && !matchesFilter(todayQueue[cardIndex] || {})) {
+    const first = todayQueue.findIndex((item) => matchesFilter(item));
+    if (first >= 0) cardIndex = first;
+  }
   const entry = todayQueue[cardIndex];
   if (!entry) {
     $("#learning-queue-empty").classList.remove("hidden");
@@ -275,13 +363,12 @@ function renderLearningCard() {
   const reveal = element("button", "button button-primary learning-reveal", "查看动作说明");
   reveal.type = "button";
   revealRow.append(reveal);
-  const practice = element("button", "button learning-practice", "跟我做");
-  practice.type = "button";
-  practice.addEventListener("click", () => {
-    if (window.linguangPractice?.open) window.linguangPractice.open(entry);
-    else status() && (status().textContent = "跟练模块还没有加载完成，稍后再试。");
-  });
-  revealRow.append(practice);
+  if (window.linguangPractice?.supports?.(entry.title)) {
+    const practice = element("button", "button learning-practice", "跟我做");
+    practice.type = "button";
+    practice.addEventListener("click", () => window.linguangPractice.open(entry));
+    revealRow.append(practice);
+  }
   card.append(revealRow);
   const details = element("div", "learning-answer hidden");
   details.append(element("p", "learning-original-text", entry.text || "词条暂时没有文字说明。"));
@@ -320,8 +407,7 @@ async function submitReview(entry, rating, button) {
       todayQueue.splice(insertAt, 0, entry);
       $("#learning-queue-summary").textContent = `待复习 ${Math.max(0, todayQueue.length - cardIndex - 1)} 个（含稍后重练）`;
     }
-    cardIndex += 1;
-    renderLearningCard();
+    advanceCard();
   } catch (error) {
     status().textContent = error.message;
     buttons.forEach((item) => { item.disabled = false; });

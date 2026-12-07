@@ -1577,3 +1577,20 @@ body:has(.auth-dialog:not(.hidden)) .agent-ball-wrap{display:none}
 .learning-practice:hover {
   background: #eaf7f2;
 }
+
+/* 今日队列一览：新词 / 旧词两组 */
+.learning-queue-panel{display:grid;gap:10px;margin:4px 0 14px;padding:14px 16px;border-radius:14px;
+  background:rgba(255,255,255,.72);border:1px solid rgba(18,60,52,.08);}
+.queue-group{display:grid;gap:8px;}
+.queue-group + .queue-group{border-top:1px dashed rgba(18,60,52,.12);padding-top:10px;}
+.queue-head{display:flex;align-items:center;gap:10px;}
+.queue-title{font-size:13.5px;color:#123c34;}
+.queue-count{font-size:12.5px;color:#6b8a83;}
+.queue-start{margin-left:auto;font-size:12.5px;color:#1d6b57;background:none;border:0;cursor:pointer;
+  text-decoration:underline;text-underline-offset:3px;}
+.queue-chips{display:flex;flex-wrap:wrap;gap:6px;}
+.queue-chip{border:1px solid rgba(18,60,52,.16);background:#fff;color:#244c44;border-radius:999px;
+  padding:4px 11px;font-size:12.5px;cursor:pointer;line-height:1.6;}
+.queue-chip:hover{border-color:#1d6b57;color:#125c43;}
+.queue-chip.is-current{background:#125c43;border-color:#125c43;color:#fff;}
+.queue-empty{font-size:12.5px;color:#9bb3ac;}

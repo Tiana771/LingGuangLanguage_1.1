@@ -1076,8 +1076,8 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return _json_error("练习数据格式无效。", 400)
-        entry_id, target, event_id = payload.get("entryId"), payload.get("target"), payload.get("eventId")
-        if not isinstance(entry_id, str) or not entry_id or len(entry_id) > 160:
+        entry_id, target, event_id = payload.get("entryId") or "", payload.get("target"), payload.get("eventId")
+        if not isinstance(entry_id, str) or len(entry_id) > 160:
             return _json_error("词条编号无效。", 400)
         if not isinstance(target, str) or not target.strip() or len(target) > 40:
             return _json_error("目标词无效。", 400)
@@ -1085,8 +1085,8 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
             return _json_error("练习编号无效，请重新提交。", 400)
         if bundle is None:
             return _json_error("识别模型尚未加载，暂时不能跟练。", 503)
-        entry = store().find_learning_entry(entry_id)
-        if not entry:
+        entry = store().find_learning_entry(entry_id) if entry_id else {}
+        if entry_id and not entry:
             return _json_error("没有找到这个已审核词条。", 404)
         try:
             evaluation = evaluate_practice(
@@ -1985,6 +1985,37 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 elif row.get("rating") == "fuzzy":
                     bucket["fuzzy"] += 1
                 bucket["last"] = max(bucket["last"], str(row.get("reviewed_at") or ""))
+            try:
+                practice_rows = list(repository.learning_events.find(
+                    {"owner_user_id": owner, "rating": "practice", "reviewed_at": {"$gte": since}},
+                    {"target_term": 1, "entry_title": 1, "predicted": 1, "passed": 1},
+                ))
+            except Exception:
+                practice_rows = []
+            practice: dict[str, dict] = {}
+            for row in practice_rows:
+                term = str(row.get("target_term") or row.get("entry_title") or "").split(" ")[0]
+                if not term:
+                    continue
+                bucket = practice.setdefault(term, {"term": term, "attempts": 0, "fails": 0, "confused": {}})
+                bucket["attempts"] += 1
+                if row.get("passed"):
+                    continue
+                bucket["fails"] += 1
+                predicted = str(row.get("predicted") or "").split(" ")[0]
+                if predicted and predicted != term:
+                    bucket["confused"][predicted] = bucket["confused"].get(predicted, 0) + 1
+            practice_items = []
+            for bucket in sorted(practice.values(), key=lambda item: (item["fails"], item["attempts"]), reverse=True)[:6]:
+                if not bucket["fails"]:
+                    continue
+                confused = sorted(bucket["confused"].items(), key=lambda pair: pair[1], reverse=True)[:2]
+                practice_items.append({
+                    "term": bucket["term"],
+                    "attempts": bucket["attempts"],
+                    "fails": bucket["fails"],
+                    "confusedWith": [{"term": word, "count": count} for word, count in confused],
+                })
             ranked = sorted(aggregate.values(),
                             key=lambda item: (item["forgot"], item["fuzzy"], item["last"]),
                             reverse=True)
@@ -1995,6 +2026,7 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 for item in ranked[:6] if item["title"]
             ]
             return {"ok": True, "days": window, "count": len(items), "items": items,
+                    "practice": practice_items, "practiceCount": len(practice_items),
                     "totals": totals, "text": "", "message": ""}
 
         @app.post("/api/agent/commit")

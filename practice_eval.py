@@ -9,13 +9,16 @@ from __future__ import annotations
 
 from typing import Any
 
+import re
+
 import numpy as np
 
 from sign_baseline import predict_sequence, validate_sequence
 
 # 判定阈值。改这里就能调整严格程度，不需要动接口。
 MIN_VALID_FRAMES = 30          # 有效手部帧下限（与拒识门槛一致）
-STABLE_VALID_RATIO = 0.75      # 有效帧占总帧数，低于此值说明手没稳定在画面里
+FRAME_COUNT = 60                 # 与前端采集帧数一致
+STABLE_VALID_RATIO = 0.55      # 有效帧占总帧数，低于此值说明手没稳定在画面里
 MOTION_LOW = 0.008             # 平均帧间位移下限，低于此值判为动作幅度太小
 MOTION_HIGH = 0.350            # 平均帧间位移上限，高于此值判为动作过快
 ACTIVE_FRAME_MIN = 12          # 有明显运动的帧数下限
@@ -26,7 +29,9 @@ HINTS = {
     "no_hand": "手没有完整进到画面里，往中间坐一点再试一次。",
     "low_motion": "动作幅度有点小，手臂再打开一些。",
     "too_fast": "做得太快了，跟着示范慢一点。",
-    "unstable": "动作基本对，但还不够稳，再来一次。",
+    "low_confidence": "动作对上了「{target}」，但这次把握只有 {pct}%（要 {need}% 以上才算对）。放慢一点、手抬稳一点，再做一遍。",
+    "ambiguous": "动作接近「{target}」了，但和另一个词的区分度不够（差 {margin:.2f}，要 {need:.2f} 以上）。动作再清楚一点。",
+    "hand_missing": "画面里有 {missing} 帧没检测到手（有效 {valid}/60），多半是做的时候手出了画框或者人没坐正。整个人进画面、手放低一点，再来一次。",
     "different": "这次做出的动作更像「{predicted}」，你要做的是「{target}」，看下示范再试。",
     "uncertain": "这次没有看清，手放回起始位置，完整做一遍。",
     "passed": "做对了，和「{target}」的动作一致。",
@@ -69,6 +74,8 @@ def evaluate_practice(target: str, sequence: Any, bundle: dict[str, Any], *, thr
     """返回一次练习的判定结果，字段直接给前端和 Agent 使用。"""
     array = validate_sequence(sequence)          # 形状不对会抛 ValueError
     stats = _frame_stats(array)
+    target_word = str(target or "").split(" ")[0]
+    target_word = re.sub(r"[（(].*$", "", target_word).strip() or str(target or "")
     base = {
         "target": target,
         "predicted": None,
@@ -81,7 +88,9 @@ def evaluate_practice(target: str, sequence: Any, bundle: dict[str, Any], *, thr
         **stats,
     }
 
-    if stats["validFrames"] < max(MIN_VALID_FRAMES, min_selected_frames):
+    # 判定只用识别接口那一套标准：同一个模型、同一个阈值、同一个有效帧门槛。
+    # 跟练不额外发明"幅度""稳定度"之类的第二套规则，避免同一个动作两边结论不同。
+    if stats["validFrames"] == 0:
         base["reason"] = "no_hand"
         base["hint"] = HINTS["no_hand"]
         return base
@@ -89,32 +98,37 @@ def evaluate_practice(target: str, sequence: Any, bundle: dict[str, Any], *, thr
     prediction = predict_sequence(sequence, bundle, threshold=threshold,
                                   margin_threshold=margin_threshold,
                                   min_selected_frames=min_selected_frames)
-    predicted = prediction.get("candidate_label")
+    accepted = bool(prediction.get("accepted"))
+    label = prediction.get("label")
+    candidate = prediction.get("candidate_label")
     confidence = float(prediction.get("confidence") or 0.0)
     margin = float(prediction.get("top2_margin") or 0.0)
-    base.update({"predicted": predicted, "confidence": round(confidence, 4), "margin": round(margin, 4)})
+    shown = label if accepted else candidate
+    base.update({"predicted": shown, "confidence": round(confidence, 4), "margin": round(margin, 4),
+                 "accepted": accepted})
 
-    if stats["motion"] < MOTION_LOW:
-        base["reason"] = "low_motion"
-        base["hint"] = HINTS["low_motion"]
+    if accepted and label == target_word:
+        base["passed"] = True
+        base["reason"] = "passed"
+        base["hint"] = HINTS["passed"].format(target=target_word)
         return base
-    if stats["motion"] > MOTION_HIGH or stats["activeFrames"] < ACTIVE_FRAME_MIN:
-        base["reason"] = "too_fast"
-        base["hint"] = HINTS["too_fast"]
-        return base
-    if not predicted or confidence < WEAK_CONFIDENCE:
-        base["reason"] = "uncertain"
-        return base
-    if predicted != target:
+    if accepted and label and label != target_word:
         base["reason"] = "different"
-        base["hint"] = HINTS["different"].format(predicted=predicted, target=target)
+        base["hint"] = HINTS["different"].format(predicted=label, target=target_word)
         return base
-    if confidence < threshold or margin < STABLE_MARGIN or stats["validRatio"] < STABLE_VALID_RATIO:
-        base["reason"] = "unstable"
-        base["hint"] = HINTS["unstable"]
+    if not candidate or confidence < WEAK_CONFIDENCE:
+        base["reason"] = "uncertain"
+        base["hint"] = HINTS["uncertain"]
         return base
+    if candidate == target_word:
+        base["reason"] = "low_confidence"
+        base["hint"] = HINTS["low_confidence"].format(
+            target=target_word, pct=round(confidence * 100), need=round(threshold * 100))
+        return base
+    base["reason"] = "different"
+    base["hint"] = HINTS["different"].format(predicted=candidate, target=target_word)
+    return base
 
-    base["passed"] = True
-    base["reason"] = "passed"
-    base["hint"] = HINTS["passed"].format(target=target)
+    base["reason"] = "uncertain"
+    base["hint"] = HINTS["uncertain"]
     return base
