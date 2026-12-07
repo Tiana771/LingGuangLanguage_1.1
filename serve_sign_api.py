@@ -1104,6 +1104,7 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 predicted=evaluation.get("predicted"), confidence=evaluation.get("confidence") or 0.0,
                 passed=bool(evaluation.get("passed")), fail_reason=evaluation.get("reason") or "",
                 event_id=event_id,
+                sequence=None if evaluation.get("passed") else payload.get("sequence"),
             )
         except Exception as exc:  # 记录失败不影响这次练习的反馈
             app.logger.error("practice record failed: %s", type(exc).__name__)

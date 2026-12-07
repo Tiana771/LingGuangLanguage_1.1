@@ -602,7 +602,7 @@ class MongoStore:
 
     def record_practice_attempt(self, *, owner_id: str, entry_id: str, target: str,
                                 predicted, confidence: float, passed: bool,
-                                fail_reason: str, event_id: str):
+                                fail_reason: str, event_id: str, sequence=None):
         """记录一次跟练尝试。只写事件，不改复习排程。"""
         from datetime import datetime, timezone
 
@@ -627,6 +627,9 @@ class MongoStore:
             "session_date": now.astimezone(CHINA_TIMEZONE).date().isoformat(),
             "processed": True,
         }
+        if not passed and sequence is not None:
+            # 只在没做对时留关键点（60 帧 × 126 维数字，不含画面），用于事后定位是手位偏移还是手型不对
+            document["frames"] = [[round(float(value), 4) for value in frame] for frame in sequence]
         try:
             self.learning_events.insert_one(document)
         except DuplicateKeyError:

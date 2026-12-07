@@ -137,31 +137,25 @@ def pooled_sequence_features(sequence: Any, min_selected_frames: int = 30) -> np
     return np.concatenate([rows.mean(axis=0), rows.std(axis=0)]).astype(np.float32)
 
 
-def predict_sequence(sequence: Any, bundle: dict[str, Any], threshold: float = 0.55,
-                     margin_threshold: float = 0.0,
-                     min_selected_frames: int | None = None) -> dict[str, Any]:
-    if not 0.0 <= threshold <= 1.0:
-        raise ValueError("threshold must be between 0 and 1")
-    if margin_threshold < 0:
-        raise ValueError("margin_threshold must be non-negative")
-    array = validate_sequence(sequence)
+def mirror_sequence(array: np.ndarray) -> np.ndarray:
+    """Swap the two hand slots and reflect x.
+
+    The browser preview is mirrored, so a right-handed user can land in the
+    right slot with flipped x compared with training. Feeding both orientations
+    and keeping the more confident one makes the model hand-agnostic.
+    """
+    swapped = np.concatenate([array[:, 63:], array[:, :63]], axis=1)
+    mirrored = swapped.copy()
+    mirrored[:, 0::3] *= -1
+    return mirrored
+
+
+def _predict_features(array: np.ndarray, bundle: dict[str, Any], threshold: float,
+                      margin_threshold: float, minimum: int | None,
+                      selected_frames: int | None) -> dict[str, Any]:
     feature_config = bundle.get("feature_config", {})
     mode = feature_config.get("mode")
-    selected_frames = None
     if mode == "B":
-        left_on = np.max(np.abs(array[:, :63]), axis=1) > 1e-8
-        right_on = np.max(np.abs(array[:, 63:]), axis=1) > 1e-8
-        selected_frames = int((left_on | right_on).sum())
-        minimum = int(min_selected_frames if min_selected_frames is not None
-                      else feature_config.get("min_selected_frames", 30))
-        if minimum < 1:
-            raise ValueError("min_selected_frames must be positive")
-        if selected_frames < minimum:
-            return {
-                "status": "ok", "candidate_label": None, "label": None,
-                "confidence": 0.0, "accepted": False,
-                "message": "暂未识别，请重试", "valid_frame_count": selected_frames,
-            }
         features = pooled_sequence_features(array, minimum).reshape(1, -1)
     else:
         features = sequence_features(array).reshape(1, -1)
@@ -192,3 +186,39 @@ def predict_sequence(sequence: Any, bundle: dict[str, Any], threshold: float = 0
         "message": str(predicted_label) if accepted else "暂未识别，请重试",
         **({"valid_frame_count": selected_frames} if selected_frames is not None else {}),
     }
+
+
+def predict_sequence(sequence: Any, bundle: dict[str, Any], threshold: float = 0.55,
+                     margin_threshold: float = 0.0,
+                     min_selected_frames: int | None = None) -> dict[str, Any]:
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("threshold must be between 0 and 1")
+    if margin_threshold < 0:
+        raise ValueError("margin_threshold must be non-negative")
+    array = validate_sequence(sequence)
+    feature_config = bundle.get("feature_config", {})
+    mode = feature_config.get("mode")
+    selected_frames = None
+    minimum = None
+    if mode == "B":
+        left_on = np.max(np.abs(array[:, :63]), axis=1) > 1e-8
+        right_on = np.max(np.abs(array[:, 63:]), axis=1) > 1e-8
+        selected_frames = int((left_on | right_on).sum())
+        minimum = int(min_selected_frames if min_selected_frames is not None
+                      else feature_config.get("min_selected_frames", 30))
+        if minimum < 1:
+            raise ValueError("min_selected_frames must be positive")
+        if selected_frames < minimum:
+            return {
+                "status": "ok", "candidate_label": None, "label": None,
+                "confidence": 0.0, "accepted": False,
+                "message": "暂未识别，请重试", "valid_frame_count": selected_frames,
+            }
+    result = _predict_features(array, bundle, threshold, margin_threshold, minimum, selected_frames)
+    mirrored = _predict_features(mirror_sequence(array), bundle, threshold, margin_threshold,
+                                 minimum, selected_frames)
+    if mirrored["confidence"] > result["confidence"]:
+        mirrored["mirrored"] = True
+        return mirrored
+    result["mirrored"] = False
+    return result
