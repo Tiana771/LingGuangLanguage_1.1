@@ -15,10 +15,9 @@ const STATE = {
 };
 
 const COPY = {
-  idle: "跟着示范做一遍，做的时候整个人在画面里。",
+  idle: "准备好后点击开始，做完动作再点击完成。请让手保持在画面内。",
   loading: "正在准备摄像头…",
-  countdown: "准备好，{n} 秒后开始。",
-  recording: "正在录制动作… {n} / " + FRAME_COUNT,
+  recording: "正在采集动作，做完后点击完成。",
   uploading: "正在判断…",
 };
 
@@ -39,8 +38,6 @@ function ensureStyle() {
 .practice-close:hover{color:#123c34;}
 .practice-stage{position:relative;border-radius:14px;overflow:hidden;background:#0f2f29;aspect-ratio:4/3;}
 .practice-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);background:#0f2f29;}
-.practice-countdown{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-  font-size:76px;font-weight:700;color:#eafff7;text-shadow:0 6px 24px rgba(0,0,0,.45);pointer-events:none;}
 .practice-progress{position:absolute;left:0;right:0;bottom:0;height:6px;background:rgba(255,255,255,.16);}
 .practice-progress span{display:block;height:100%;width:0;background:#5fd3b3;transition:width .12s linear;}
 .practice-copy{margin:14px 0 4px;font-size:14px;line-height:1.7;color:#244c44;}
@@ -52,7 +49,7 @@ function ensureStyle() {
 .practice-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;}
 .practice-actions .button{padding:9px 16px;border-radius:10px;font-size:14px;}
 .practice-hint{margin-top:10px;font-size:12.5px;color:#6b8a83;}
-@media (max-width:560px){.practice-panel{padding:16px}.practice-countdown{font-size:56px}}
+@media (max-width:560px){.practice-panel{padding:16px}}
 `;
   document.head.append(style);
 }
@@ -62,10 +59,6 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function loadLandmarker() {
@@ -97,14 +90,10 @@ function closeSession(session) {
   if (!session) return;
   session.closed = true;
   if (session.raf) cancelAnimationFrame(session.raf);
+  session.onClosed?.();
   if (session.stream) session.stream.getTracks().forEach((track) => track.stop());
   if (session.video) session.video.srcObject = null;
   if (session.layer && session.layer.parentNode) session.layer.remove();
-}
-
-function drawCountdown(node, layers) {
-  layers.countdown.textContent = String(node);
-  layers.countdown.hidden = false;
 }
 
 export function closePractice() {
@@ -129,11 +118,10 @@ function buildLayer(entry, layers) {
   video.playsInline = true;
   video.muted = true;
   video.autoplay = true;
-  const countdown = el("div", "practice-countdown", "");
   const progress = el("div", "practice-progress");
   const bar = el("span");
   progress.append(bar);
-  stage.append(video, countdown, progress);
+  stage.append(video, progress);
   panel.append(stage);
 
   const copy = el("p", "practice-copy", COPY.loading);
@@ -150,7 +138,6 @@ function buildLayer(entry, layers) {
   layers.layer = layer;
   layers.panel = panel;
   layers.video = video;
-  layers.countdown = countdown;
   layers.bar = bar;
   layers.copy = copy;
   layers.result = result;
@@ -158,42 +145,92 @@ function buildLayer(entry, layers) {
   return layers;
 }
 
-async function collectFrames(session, landmarker) {
-  const { video, canvas, ctx } = session;
-  const layers = session.layers;
+function waitForStart(session) {
+  const { layers } = session;
+  layers.copy.textContent = COPY.idle;
+  layers.actions.replaceChildren();
+  const start = el("button", "button button-primary", "开始练习");
+  start.type = "button";
+  layers.actions.append(start);
   return new Promise((resolve, reject) => {
-    const frames = [];
-    let finished = false;
-    const step = () => {
-      if (session.closed) { finished = true; reject(new Error("closed")); return; }
-      if (frames.length >= FRAME_COUNT) {
-        finished = true;
-        resolve(frames);
+    session.onClosed = () => reject(new Error("closed"));
+    start.addEventListener("click", () => {
+      session.onClosed = null;
+      resolve();
+    }, { once: true });
+  });
+}
+
+async function collectFrames(session, landmarker) {
+  const { video, canvas, ctx, layers } = session;
+  const frames = [];
+  let validFrames = 0;
+  let lastFrameAt = 0;
+  let lastVideoTime = -1;
+  layers.copy.textContent = COPY.recording;
+  layers.actions.replaceChildren();
+  const finish = el("button", "button button-primary", "完成动作，开始判断");
+  finish.type = "button";
+  layers.actions.append(finish);
+
+  return new Promise((resolve, reject) => {
+    finish.addEventListener("click", () => {
+      if (validFrames < 15) {
+        layers.copy.textContent = "检测到的手部画面不足，请把手放入画面，继续完成动作。";
         return;
       }
-      if (video.readyState >= 2) {
-        const width = 640;
-        const height = Math.round((video.videoHeight / video.videoWidth) * width) || 480;
-        if (canvas.width !== width || canvas.height !== height) {
-          canvas.width = width;
-          canvas.height = height;
+      cancelAnimationFrame(session.raf);
+      session.onClosed = null;
+      const firstHand = frames.findIndex((frame) => frame.some((value) => Math.abs(value) > 1e-8));
+      let lastHand = frames.length - 1;
+      while (lastHand > firstHand && !frames[lastHand].some((value) => Math.abs(value) > 1e-8)) lastHand -= 1;
+      const actionFrames = frames.slice(firstHand, lastHand + 1);
+      const sequence = Array.from({ length: FRAME_COUNT }, (_, index) =>
+        actionFrames[Math.round(index * (actionFrames.length - 1) / (FRAME_COUNT - 1))]);
+      resolve(sequence);
+    });
+    session.onClosed = () => reject(new Error("closed"));
+
+    const step = (now) => {
+      if (session.closed) return;
+      try {
+        if (video.readyState >= 2 && video.videoWidth && video.currentTime !== lastVideoTime && now - lastFrameAt >= 40) {
+          lastFrameAt = now;
+          lastVideoTime = video.currentTime;
+          const width = 640;
+          const height = Math.round((video.videoHeight / video.videoWidth) * width) || 480;
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+          }
+          ctx.save();
+          ctx.translate(width, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(video, 0, 0, width, height);
+          ctx.restore();
+          const result = landmarker.detectForVideo(canvas, now);
+          const detections = (result.landmarks || []).map((landmarks, index) => ({
+            landmarks,
+            handedness: taskHandednessToTrainingLabel(result.handedness?.[index]?.[0]?.categoryName),
+            score: result.handedness?.[index]?.[0]?.score ?? 1,
+          }));
+          const frame = frameFeatures(detections);
+          frames.push(frame.features);
+          if (frame.handCount) validFrames += 1;
+          // 长时间未结束时，仅保留最近约 30 秒。
+          if (frames.length > 750) {
+            const removed = frames.shift();
+            if (removed.some((value) => Math.abs(value) > 1e-8)) validFrames -= 1;
+          }
+          layers.bar.style.width = `${Math.min(100, Math.round(validFrames / 15 * 100))}%`;
         }
-        ctx.drawImage(video, 0, 0, width, height);
-        const result = landmarker.detectForVideo(canvas, performance.now());
-        const detections = (result.landmarks || []).map((landmarks, index) => ({
-          landmarks,
-          handedness: taskHandednessToTrainingLabel(result.handedness?.[index]?.[0]?.categoryName),
-          score: result.handedness?.[index]?.[0]?.score ?? 1,
-        }));
-        const frame = frameFeatures(detections);
-        frames.push(frame.features);
-        layers.bar.style.width = `${Math.round((frames.length / FRAME_COUNT) * 100)}%`;
-        layers.copy.textContent = COPY.recording.replace("{n}", String(frames.length));
+        session.raf = requestAnimationFrame(step);
+      } catch (error) {
+        session.onClosed = null;
+        reject(error);
       }
-      session.raf = requestAnimationFrame(step);
     };
-    step();
-    session.onClosed = () => { if (!finished) reject(new Error("closed")); };
+    session.raf = requestAnimationFrame(step);
   });
 }
 
@@ -256,21 +293,15 @@ async function runPractice(entry, layers) {
       setTimeout(done, 1500);
     });
     if (session.closed) return;
-    layers.copy.textContent = COPY.idle;
-
     const landmarker = await loadLandmarker();
-    for (const n of [3, 2, 1]) {
-      if (session.closed) return;
-      drawCountdown(n, layers);
-      await sleep(650);
-    }
-    layers.countdown.hidden = true;
     if (session.closed) return;
-    layers.copy.textContent = COPY.recording.replace("{n}", "0");
+    await waitForStart(session);
+    if (session.closed) return;
 
     const frames = await collectFrames(session, landmarker);
     if (session.closed) return;
     layers.copy.textContent = COPY.uploading;
+    layers.actions.replaceChildren();
 
     const eventId = globalThis.crypto?.randomUUID?.()
       || `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
@@ -290,11 +321,16 @@ async function runPractice(entry, layers) {
     if (session.closed) return;
     const message = error?.name === "NotAllowedError"
       ? "浏览器没有拿到摄像头权限。允许后再试一次，或先看动作说明。"
-      : error?.message || "这次练习没有完成，请重试。";
+      : error?.message || (typeof error === "string" ? error : "摄像头或识别组件未能正常运行，请重试。");
     layers.result.className = "practice-result is-fail";
     layers.result.replaceChildren(el("strong", "", "没有开始"), el("p", "", message));
     layers.result.classList.remove("hidden");
     layers.copy.textContent = "";
+    layers.actions.replaceChildren();
+    const retry = el("button", "button button-primary", "再试一次");
+    retry.type = "button";
+    retry.addEventListener("click", () => { closePractice(); openPractice(entry); });
+    layers.actions.append(retry);
   } finally {
     if (session.stream) session.stream.getTracks().forEach((track) => track.stop());
   }
