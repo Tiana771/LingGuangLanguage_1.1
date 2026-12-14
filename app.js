@@ -3,10 +3,17 @@ import { PredictionSmoother } from "./prediction_smoother.mjs";
 import { RecognitionSession } from "./recognition_session.mjs";
 import { initializeCommunication, stopCommunicationListening } from "./communication_assistant.mjs";
 import { initializeSpeechOutput } from "./speech_output.mjs";
-import { initializeAuth } from "./auth_client.mjs";
-import { initializeLearning } from "./learning_client.mjs";
-import { initializeAgentPanel } from "./agent_panel.mjs";
-import { initializePractice } from "./practice_client.mjs";
+import { initializeAuth, logout, updateAccountProfile } from "./auth_client.mjs";
+import { closePractice, initializePractice } from "./practice_client.mjs";
+
+const appRoot = document.querySelector("#app-root");
+try {
+  const { mountApp } = await import("./frontend_dist/index.js");
+  await mountApp(appRoot);
+} catch (error) {
+  appRoot.textContent = "页面加载失败，请刷新页面重试。";
+  throw error;
+}
 
 const modes = {
   recognize: { title: "手语识别", description: "在画面中比划，查看系统识别到的手语词汇。" },
@@ -18,30 +25,19 @@ const modes = {
 };
 
 const navItems = [...document.querySelectorAll(".nav-item")];
-const modeButtons = [...document.querySelectorAll(".mode-button")];
+const mobileWorkspace = document.querySelector("#mobile-workspace");
 const recognizePanel = document.querySelector("#recognize-panel");
 const lookupPanel = document.querySelector("#lookup-panel");
 const communicationPanel = document.querySelector("#communication-panel");
 const profilePanel = document.querySelector("#profile-panel");
 const learningPanel = document.querySelector("#learning-panel");
-const termList = document.querySelector("#term-list");
-const input = document.querySelector("#query-input");
-const feedback = document.querySelector("#query-feedback");
-const result = document.querySelector("#lookup-result");
 const API_BASE = window.SIGN_API_BASE || ( ["8000", "8080"].includes(location.port)
   ? `${location.protocol}//${location.hostname}:5001`
   : location.origin);
-const KNOWLEDGE_HISTORY_KEY = "linguang.knowledge-search.v1";
-const KNOWLEDGE_HISTORY_LIMIT = 20;
-const KNOWLEDGE_HISTORY_TTL_MS = 24 * 60 * 60 * 1000;
-let knowledgeSources = [];
-let knowledgeListsLoaded = false;
-let knowledgeLists = [];
 let appToastTimer = null;
 let currentMode = "recognize";
 let cameraStream;
-let recognition;
-let entries = [];
+let cameraStarting = false;
 let handLandmarker;
 let handConnections = [];
 let inferenceCanvas;
@@ -76,58 +72,67 @@ const PREDICTION_INTERVAL_MS = 500;
 let MIN_VALID_HAND_FRAMES = null;
 
 function setMode(mode) {
-  if (mode !== "recognize" && cameraStream) stopCamera();
+  if (mode !== "recognize" && (cameraStream || cameraStarting)) stopCamera();
   if (mode !== "communication") stopCommunicationListening();
+  if (mode !== "learning") closePractice();
   currentMode = mode;
+  mobileWorkspace.value = mode;
   document.querySelector(".app-shell").classList.toggle("recognize-mode", mode === "recognize");
-  navItems.forEach((item) => item.classList.toggle("active", item.dataset.mode === mode));
-  modeButtons.forEach((item) => item.classList.toggle("active", item.dataset.mode === mode));
+  navItems.forEach((item) => {
+    const active = item.dataset.mode === mode;
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  });
   const isRecognize = mode === "recognize";
   const isLookup = mode === "video" || mode === "knowledge";
   recognizePanel.classList.toggle("hidden", !isRecognize);
   lookupPanel.classList.toggle("hidden", !isLookup);
-  document.querySelector("#book-knowledge-panel").classList.toggle("hidden", mode !== "knowledge");
-  document.querySelector("#lookup-mode-switch").classList.toggle("hidden", mode === "knowledge");
-  document.querySelector(".lookup-main").classList.toggle("hidden", mode === "knowledge");
   communicationPanel.classList.toggle("hidden", mode !== "communication");
   profilePanel.classList.toggle("hidden", mode !== "profile");
   learningPanel.classList.toggle("hidden", mode !== "learning");
-  if (window.linguangAgent) {
-    if (mode === "communication") window.linguangAgent.show();
-    else window.linguangAgent.hide();
+  if (mode === "communication" || document.querySelector("#agent-drawer")) {
+    import("./frontend_dist/index.js")
+      .then(({ setAgentPanelVisible }) => setAgentPanelVisible(currentMode === "communication", API_BASE))
+      .catch(() => {
+        if (currentMode === "communication") showAppToast("AI 助手加载失败，请刷新页面重试。");
+      });
   }
   document.querySelector("#page-title").textContent = modes[mode].title;
   document.querySelector("#page-description").textContent = modes[mode].description;
   document.querySelector("#breadcrumb-current").textContent = modes[mode].title;
   document.querySelector("#page-eyebrow-detail").textContent = mode === "communication" ? "实时字幕与记录" : mode === "profile" ? "账号与偏好" : mode === "learning" ? "个人学习计划" : "限定词表";
-  document.querySelector("#result-label").textContent = mode === "video" ? "词条匹配" : "资料检索";
-  input.placeholder = mode === "video" ? "输入一个词语，例如：谢谢" : "例如：谢谢适合什么场合用？";
-  document.querySelector("#query-hint").textContent = mode === "video"
-    ? "语音会先转成可编辑文字，再由你确认查询。"
-    : "检索仅覆盖演示词条与别名；无审核依据时会明确告知未收录。";
-  feedback.textContent = "";
-  if (isLookup && result.querySelector(".lookup-empty")) input.focus();
-  if (mode === "knowledge") loadKnowledgeStatus();
-  if (mode === "learning") window.linguangLearning?.open();
+  if (isLookup || document.querySelector("#query-form")) {
+    import("./frontend_dist/index.js")
+      .then(({ mountDictionary }) => mountDictionary(() => currentMode, API_BASE))
+      .catch(() => { if (currentMode === "video" || currentMode === "knowledge") showAppToast("手语词典加载失败，请刷新页面重试。"); });
+  }
+  const user = window.linguangAuth?.currentUser();
+  if (user && (mode === "profile" || document.querySelector("#profile-form"))) {
+    import("./frontend_dist/index.js")
+      .then(({ mountProfile }) => mountProfile(() => currentMode === "profile", user, updateAccountProfile, logout))
+      .catch(() => { if (currentMode === "profile") showAppToast("个人中心加载失败，请刷新页面重试。"); });
+  }
+  if (mode === "learning") {
+    import("./frontend_dist/index.js")
+      .then(({ mountLearning }) => { if (currentMode === "learning") return mountLearning(); })
+      .catch(() => { if (currentMode === "learning") showAppToast("手语学习加载失败，请刷新页面重试。"); });
+  }
 }
 
 navItems.forEach((item) => item.addEventListener("click", () => {
   if (!window.linguangAuth?.requireLogin(item.dataset.mode)) return;
   setMode(item.dataset.mode);
 }));
-modeButtons.forEach((item) => item.addEventListener("click", () => {
-  if (!window.linguangAuth?.requireLogin(item.dataset.mode)) return;
-  setMode(item.dataset.mode);
-}));
-
-const fontSizeSelect = document.querySelector("#app-font-size");
+mobileWorkspace.addEventListener("change", () => {
+  if (window.linguangAuth?.requireLogin(mobileWorkspace.value)) setMode(mobileWorkspace.value);
+  else mobileWorkspace.value = currentMode;
+});
 const FONT_SIZE_STORAGE_KEY = "linguang-app-font-size";
 function applyAppFontSize(value) {
   const fontSize = Number(value);
   if (!Number.isInteger(fontSize) || fontSize < 12 || fontSize > 24 || fontSize % 2 !== 0) return false;
   document.body.style.setProperty("--app-font-scale", String(fontSize / 14));
-  document.querySelector("#font-size-preview").style.fontSize = `${fontSize}px`;
-  fontSizeSelect.value = String(fontSize);
   return true;
 }
 
@@ -145,40 +150,6 @@ try {
 } catch {
   // Keep the selected size for this page session.
 }
-fontSizeSelect.addEventListener("change", () => {
-  applyAppFontSize(fontSizeSelect.value);
-  try {
-    localStorage.setItem(FONT_SIZE_STORAGE_KEY, fontSizeSelect.value);
-  } catch {
-    // Keep the selected size for this page session.
-  }
-});
-termList.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-term]");
-  if (!button) return;
-  input.value = button.dataset.term;
-  runLookup(button.dataset.term);
-});
-
-async function loadTerms() {
-  try {
-    const response = await fetch(`${API_BASE}/api/terms`);
-    if (!response.ok) throw new Error("词条服务暂不可用");
-    const payload = await response.json();
-    entries = payload.terms;
-    termList.replaceChildren(...entries.map((entry) => {
-      const button = document.createElement("button");
-      button.className = "term-chip";
-      button.type = "button";
-      button.dataset.term = entry.term;
-      button.textContent = entry.term;
-      return button;
-    }));
-  } catch (error) {
-    feedback.textContent = `${error.message}，请确认 Flask 服务已启动；文字输入仍可保留。`;
-  }
-}
-
 async function checkModel() {
   const title = document.querySelector("#model-status-title");
   const status = document.querySelector(".model-status");
@@ -434,463 +405,12 @@ function processCameraFrame(now) {
   }
 }
 
-function showEmpty(title, copy) {
-  const empty = document.createElement("div");
-  empty.className = "lookup-empty";
-  const icon = document.createElement("span");
-  icon.className = "empty-search";
-  icon.setAttribute("aria-hidden", "true");
-  icon.textContent = "⌕";
-  const heading = document.createElement("strong");
-  heading.textContent = title;
-  const description = document.createElement("p");
-  description.textContent = copy;
-  empty.append(icon, heading, description);
-  result.replaceChildren(empty);
-}
-
-function renderTerm(entry) {
-  const card = document.createElement("article");
-  card.className = "entry-card";
-  const head = document.createElement("div");
-  head.className = "entry-card-head";
-  const term = document.createElement("strong");
-  term.textContent = entry.term;
-  const badge = document.createElement("span");
-  badge.className = "review-badge";
-  badge.textContent = "词条匹配";
-  head.append(term, badge);
-
-  const body = document.createElement("div");
-  body.className = "entry-body";
-  if (entry.explanation) {
-    const explanation = document.createElement("p");
-    explanation.className = "entry-explanation";
-    explanation.textContent = entry.explanation;
-    body.append(explanation);
-  }
-  if (entry.sign_description) {
-    const description = document.createElement("p");
-    description.className = "entry-sign-description";
-    description.textContent = entry.sign_description;
-    body.append(description);
-  }
-  const label = document.createElement("label");
-  label.textContent = currentMode === "video" ? "示范视频" : "词条状态";
-  body.append(label);
-
-  if (entry.status === "ready" && typeof entry.video_url === "string" && entry.video_url) {
-    const video = document.createElement("video");
-    video.className = "sign-video";
-    video.controls = true;
-    video.preload = "metadata";
-    video.src = new URL(entry.video_url, API_BASE).href;
-    video.addEventListener("error", () => {
-      const message = document.createElement("p");
-      message.className = "video-error";
-      message.textContent = "视频加载失败，请检查素材文件后重试。";
-      const retry = document.createElement("button");
-      retry.className = "text-button";
-      retry.type = "button";
-      retry.textContent = "重试加载";
-      retry.addEventListener("click", () => video.load());
-      body.replaceChildren(label, message, retry);
-    });
-    body.append(video);
-  } else {
-    const placeholder = document.createElement("div");
-    placeholder.className = "video-placeholder";
-    placeholder.textContent = "示范视频待补充";
-    body.append(placeholder);
-  }
-  card.append(head, body);
-  result.replaceChildren(card);
-}
-
-function renderCandidates(candidates, message) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "lookup-empty candidate-results";
-  const heading = document.createElement("strong");
-  heading.textContent = message;
-  wrapper.append(heading);
-  candidates.forEach((entry) => {
-    const button = document.createElement("button");
-    button.className = "term-chip";
-    button.type = "button";
-    button.textContent = `查看“${entry.term}”`;
-    button.addEventListener("click", () => renderTerm(entry));
-    wrapper.append(button);
-  });
-  result.replaceChildren(wrapper);
-}
-
-async function runLookup(query) {
-  feedback.textContent = "";
-  showEmpty("正在查询", "正在连接本地词条服务…");
-  try {
-    const response = await fetch(`${API_BASE}/api/terms/match`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: query }),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.message || "词条服务暂不可用");
-    if (payload.match_status === "matched") {
-      renderTerm(payload.term_data);
-    } else if (["ambiguous", "confirmation_required"].includes(payload.status)) {
-      renderCandidates(payload.candidates, payload.message);
-    } else {
-      showEmpty("当前暂未收录", "没有匹配到当前 10 个词条，请尝试单个词语或已配置别名。");
-    }
-  } catch (error) {
-    showEmpty("查询暂不可用", error.message);
-    feedback.textContent = "请确认 Flask 服务已启动；你输入的文字仍保留在输入框中。";
-  }
-}
-
-async function loadKnowledgeStatus() {
-  const badge = document.querySelector("#knowledge-mode-badge");
-  const status = document.querySelector("#book-import-status");
-  try {
-    const response = await fetch(`${API_BASE}/api/knowledge/status`, { cache: "no-store" });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.message || "状态读取失败");
-    if (data.knowledgeApiVersion !== 2) throw new Error("当前连到的是旧版服务。请关闭原来的服务终端，再运行 start_sample_system.py。");
-    badge.textContent = data.retrieval === "exact_title" ? "词条匹配" : data.retrieval === "atlas_vector" ? "语义检索" : "资料查找";
-    const datasetLabel = data.collection === "SignKnowledgeChunks_v2" ? "新版词条资料" : "旧版资料";
-    status.textContent = `当前使用${datasetLabel}，已审核 ${data.approvedCount} 条，待审核 ${data.pendingCount} 条。${data.externalProcessingAllowed ? "已允许书籍内容发送到配置的模型服务。" : "当前直接显示原书内容，不调用模型。"}`;
-  } catch (error) {
-    badge.textContent = "暂不可用";
-    status.textContent = error.message;
-  }
-}
-
-function renderBookSources(sources) {
-  const list = document.querySelector("#book-sources");
-  list.replaceChildren();
-  for (const source of sources) {
-    const item = document.createElement("li");
-    item.className = "book-source";
-    const body = document.createElement("div");
-    body.className = "book-source-body";
-    const content = document.createElement("div");
-    content.className = "book-source-content";
-    const selection = document.createElement("label");
-    selection.className = "book-source-select";
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.value = source.id || "";
-    checkbox.dataset.knowledgeEntryId = source.id || "";
-    checkbox.disabled = !source.id;
-    checkbox.setAttribute("aria-label", `选择词条：${source.title || "词条"}`);
-    checkbox.addEventListener("change", updateKnowledgeSelection);
-    selection.append(checkbox, document.createTextNode("选择"));
-    const heading = document.createElement("strong");
-    heading.textContent = source.title || "词条片段";
-    const tags = document.createElement("div");
-    tags.className = "book-source-tags";
-    for (const label of [
-      source.book ? `第 ${source.book} 册` : "手语词典",
-      source.page ? `PDF 第 ${source.page} 页` : "EPUB 章节",
-      source.sourceFile,
-    ].filter(Boolean)) {
-      const tag = document.createElement("span");
-      tag.className = "book-source-tag";
-      tag.textContent = label;
-      tags.append(tag);
-    }
-    const text = document.createElement("p");
-    text.textContent = source.text;
-    content.append(selection, heading, tags, text);
-    if (source.recommendationReason) {
-      const reason = document.createElement("p");
-      reason.className = "book-source-reason";
-      reason.textContent = `推荐原因：${source.recommendationReason}`;
-      content.append(reason);
-    }
-    const images = document.createElement("div");
-    images.className = "book-source-images";
-    for (const imageUrl of source.images || []) {
-      const image = document.createElement("img");
-      image.src = new URL(imageUrl, API_BASE).href;
-      image.alt = `${source.title}，国家通用手语词典原图`;
-      image.loading = "lazy";
-      image.className = "book-source-image";
-      images.append(image);
-    }
-    body.append(content);
-    if (images.childElementCount) body.append(images);
-    item.append(body);
-    list.append(item);
-  }
-  const toolbar = document.querySelector("#knowledge-selection-toolbar");
-  toolbar.classList.toggle("hidden", sources.length === 0);
-  document.querySelector("#knowledge-select-all").checked = false;
-  document.querySelector("#knowledge-save-status").textContent = "";
-  knowledgeSources = sources;
-  updateKnowledgeSelection();
-}
-
-function updateKnowledgeSelection() {
-  const boxes = [...document.querySelectorAll("[data-knowledge-entry-id]")];
-  const selected = boxes.filter((box) => box.checked && box.value).length;
-  document.querySelector("#knowledge-selected-count").textContent = `已选 ${selected} 个词`;
-  document.querySelector("#knowledge-select-all").checked = boxes.length > 0 && selected === boxes.filter((box) => box.value).length;
-  document.querySelector("#knowledge-add-favorites").disabled = selected === 0;
-  document.querySelector("#knowledge-add-today-plan").disabled = selected === 0;
-  document.querySelector("#knowledge-add-list").disabled = selected === 0 || !document.querySelector("#knowledge-list-select").value;
-  document.querySelector("#knowledge-create-topic-list").disabled = selected === 0 || !document.querySelector("#knowledge-new-list-title").value.trim();
-}
-
-function selectedKnowledgeIds() {
-  return [...document.querySelectorAll("[data-knowledge-entry-id]:checked")]
-    .map((box) => box.value).filter(Boolean);
-}
-
-async function loadKnowledgeLists() {
-  const auth = window.linguangAuth;
-  if (!auth?.requireLogin("knowledge")) return false;
-  const select = document.querySelector("#knowledge-list-select");
-  if (!knowledgeListsLoaded) {
-    const data = await window.linguangRequest("/api/learning/lists");
-    knowledgeLists = data.lists || [];
-    knowledgeListsLoaded = true;
-  }
-  const selectedValue = select.value;
-  select.replaceChildren(new Option("选择已有词单…", ""));
-  knowledgeLists.forEach((item) => select.append(new Option(`${item.title}（${item.entries.length}）`, item.id)));
-  select.value = knowledgeLists.some((item) => item.id === selectedValue) ? selectedValue : "";
-  updateKnowledgeSelection();
-  return true;
-}
-
-async function saveSelectedKnowledge(action, listId = "", listTitle = "") {
-  if (!selectedKnowledgeIds().length) return;
-  if (!window.linguangAuth?.requireLogin("knowledge")) return;
-  const button = action === "favorite" ? document.querySelector("#knowledge-add-favorites")
-    : action === "plan" ? document.querySelector("#knowledge-add-today-plan")
-    : listTitle ? document.querySelector("#knowledge-create-topic-list") : document.querySelector("#knowledge-add-list");
-  const status = document.querySelector("#knowledge-save-status");
-  const selected = selectedKnowledgeIds();
-  button.disabled = true;
-  status.textContent = "正在保存…";
-  try {
-    const result = await window.linguangRequest("/api/learning/batch-save", {
-      method: "POST",
-      body: JSON.stringify({ action, entryIds: selected, listId, listTitle }),
-    });
-    status.textContent = action === "favorite"
-      ? `已收藏 ${result.added} 个${result.alreadyPresent ? `，${result.alreadyPresent} 个此前已收藏` : ""}${result.skipped ? `，跳过 ${result.skipped} 个不可用词条` : ""}。`
-      : action === "plan"
-        ? `已加入今日学习计划 ${result.added} 个${result.alreadyPresent ? `，${result.alreadyPresent} 个原已在计划中` : ""}${result.skipped ? `，跳过 ${result.skipped} 个不可用词条` : ""}。前往“手语学习”并刷新计划即可开始。`
-      : `已将 ${result.added} 个词加入“${result.listTitle}”${result.alreadyPresent ? `，${result.alreadyPresent} 个已在词单中` : ""}。`;
-    const toastMessage = action === "favorite"
-      ? `已加入收藏 ${result.added} 个词${result.alreadyPresent ? `，${result.alreadyPresent} 个已收藏` : ""}`
-      : action === "plan"
-        ? `已加入今日学习计划 ${result.added} 个词${result.alreadyPresent ? `，${result.alreadyPresent} 个已在计划中` : ""}`
-        : `已加入词单“${result.listTitle}” ${result.added} 个词${result.alreadyPresent ? `，${result.alreadyPresent} 个已存在` : ""}`;
-    showAppToast(toastMessage);
-    if (action === "list" && listTitle) {
-      knowledgeListsLoaded = false;
-      document.querySelector("#knowledge-new-list-title").value = "";
-      await loadKnowledgeLists();
-      document.querySelector("#knowledge-list-select").value = result.listId;
-    }
-    selected.forEach((id) => {
-      const source = knowledgeSources.find((item) => item.id === id);
-      if (source && action === "favorite") source.favorite = true;
-    });
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    updateKnowledgeSelection();
-  }
-}
-
-document.querySelector("#knowledge-select-all").addEventListener("change", (event) => {
-  document.querySelectorAll("[data-knowledge-entry-id]").forEach((box) => { box.checked = event.currentTarget.checked; });
-  updateKnowledgeSelection();
-});
-document.querySelector("#knowledge-add-favorites").addEventListener("click", () => saveSelectedKnowledge("favorite"));
-document.querySelector("#knowledge-add-today-plan").addEventListener("click", () => saveSelectedKnowledge("plan"));
-document.querySelector("#knowledge-list-select").addEventListener("focus", () => {
-  loadKnowledgeLists().catch((error) => { document.querySelector("#knowledge-save-status").textContent = error.message; });
-});
-document.querySelector("#knowledge-list-select").addEventListener("change", updateKnowledgeSelection);
-document.querySelector("#knowledge-add-list").addEventListener("click", () => {
-  saveSelectedKnowledge("list", document.querySelector("#knowledge-list-select").value);
-});
-document.querySelector("#knowledge-new-list-title").addEventListener("input", updateKnowledgeSelection);
-document.querySelector("#knowledge-create-topic-list").addEventListener("click", () => {
-  saveSelectedKnowledge("list", "", document.querySelector("#knowledge-new-list-title").value.trim());
-});
-
-function readKnowledgeHistory() {
-  try {
-    const entries = JSON.parse(localStorage.getItem(KNOWLEDGE_HISTORY_KEY) || "[]");
-    if (!Array.isArray(entries)) return [];
-    const now = Date.now();
-    const valid = entries.filter((entry) => entry && typeof entry.query === "string"
-      && Number.isFinite(entry.savedAt) && entry.savedAt <= now
-      && Number.isFinite(new Date(entry.savedAt).getTime())
-      && now - entry.savedAt < KNOWLEDGE_HISTORY_TTL_MS
-      && entry.data && Array.isArray(entry.data.sources));
-    if (valid.length !== entries.length) localStorage.setItem(KNOWLEDGE_HISTORY_KEY, JSON.stringify(valid));
-    return valid.slice(0, KNOWLEDGE_HISTORY_LIMIT);
-  } catch {
-    return [];
-  }
-}
-
-function renderKnowledgeHistory() {
-  const list = document.querySelector("#knowledge-search-history-list");
-  const empty = document.querySelector("#knowledge-search-history-empty");
-  const clear = document.querySelector("#knowledge-history-clear");
-  if (!list || !empty || !clear) return;
-  const entries = readKnowledgeHistory();
-  list.replaceChildren();
-  empty.hidden = entries.length > 0;
-  clear.disabled = entries.length === 0;
-  entries.forEach((entry) => {
-    const row = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "knowledge-search-history-item";
-    button.setAttribute("aria-label", `打开搜索记录：${entry.query}`);
-    const query = document.createElement("span");
-    query.className = "knowledge-search-history-query";
-    query.textContent = entry.query;
-    const time = document.createElement("time");
-    time.dateTime = new Date(entry.savedAt).toISOString();
-    time.textContent = new Intl.DateTimeFormat("zh-CN", {
-      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-    }).format(entry.savedAt);
-    button.append(query, time);
-    button.addEventListener("click", () => {
-      document.querySelector("#book-question").value = entry.query;
-      showKnowledgeResult(entry.data, { cachedAt: entry.savedAt });
-    });
-    row.append(button);
-    list.append(row);
-  });
-}
-
-function saveKnowledgeHistory(query, data) {
-  const savedAt = Date.now();
-  const cachedData = {
-    retrieval: data.retrieval,
-    message: data.message,
-    answerMode: data.answerMode,
-    answer: data.answer,
-    intent: data.intent,
-    topic: data.topic,
-    suggestedListTitle: data.suggestedListTitle,
-    recommendationMode: data.recommendationMode,
-    sources: (data.sources || []).map((source) => ({
-      id: source.id,
-      title: source.title,
-      book: source.book,
-      page: source.page,
-      sourceFile: source.sourceFile,
-      text: source.text,
-      images: source.images || [],
-      recommendationReason: source.recommendationReason || "",
-    })),
-  };
-  const key = query.toLocaleLowerCase().replace(/\s+/g, "");
-  const entries = readKnowledgeHistory().filter((entry) =>
-    entry.query.toLocaleLowerCase().replace(/\s+/g, "") !== key);
-  entries.unshift({ query, savedAt, data: cachedData });
-  try {
-    localStorage.setItem(KNOWLEDGE_HISTORY_KEY, JSON.stringify(entries.slice(0, KNOWLEDGE_HISTORY_LIMIT)));
-  } catch {
-    return;
-  }
-  renderKnowledgeHistory();
-}
-
-function showKnowledgeResult(data, { cachedAt = null } = {}) {
-  const status = document.querySelector("#book-question-status");
-  const answer = document.querySelector("#book-answer");
-  const retrievalLabel = data.retrieval === "scenario" ? "场景候选筛选"
-    : data.retrieval === "exact_title" ? "词条精确匹配"
-    : data.retrieval === "similar" ? "相似词推荐"
-    : data.retrieval === "atlas_vector" ? "语义检索" : "词条检索";
-  status.textContent = cachedAt
-    ? `${data.message} 检索方式：${retrievalLabel}；已打开本地缓存结果。`
-    : `${data.message} 检索方式：${retrievalLabel}；${data.answerMode || ""}`;
-  const topicInput = document.querySelector("#knowledge-new-list-title");
-  if (data.intent === "scenario" && data.suggestedListTitle && !topicInput.value.trim()) {
-    topicInput.value = data.suggestedListTitle;
-  }
-  if (data.answer) {
-    answer.textContent = data.answer;
-    answer.classList.remove("hidden");
-  } else {
-    answer.textContent = "";
-    answer.classList.add("hidden");
-  }
-  renderBookSources(data.sources || []);
-}
-
-document.querySelector("#knowledge-history-clear").addEventListener("click", () => {
-  try {
-    localStorage.removeItem(KNOWLEDGE_HISTORY_KEY);
-  } catch {
-    // Storage may be unavailable in restricted browser contexts.
-  }
-  renderKnowledgeHistory();
-});
-
-document.querySelector("#book-question-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const field = document.querySelector("#book-question");
-  const status = document.querySelector("#book-question-status");
-  const answer = document.querySelector("#book-answer");
-  const submit = event.currentTarget.querySelector("button[type=submit]");
-  if (!field.value.trim()) {
-    status.textContent = "先输入你想问的内容。";
-    field.focus();
-    return;
-  }
-  submit.disabled = true;
-  status.textContent = "正在检索已审核的书籍内容…";
-  answer.classList.add("hidden");
-  answer.textContent = "";
-  document.querySelector("#book-sources").replaceChildren();
-  try {
-    const response = await fetch(`${API_BASE}/api/knowledge/search`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: field.value.trim() }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.message || "检索失败");
-    if (data.knowledgeApiVersion !== 2) throw new Error("当前连到的是旧版服务，结果未显示。请关闭原来的服务终端，再运行 start_sample_system.py。");
-    showKnowledgeResult(data);
-    saveKnowledgeHistory(field.value.trim(), data);
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    submit.disabled = false;
-  }
-});
-
-document.querySelector("#query-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (!input.value.trim()) {
-    feedback.textContent = "请先输入词语或问题。";
-    input.focus();
-    return;
-  }
-  runLookup(input.value);
-});
-
 document.querySelector("#camera-start").addEventListener("click", async () => {
   const title = document.querySelector("#camera-title");
-  const copy = document.querySelector("#camera-copy");
   const startButton = document.querySelector("#camera-start");
   startButton.disabled = true;
-  const session = cameraSession + 1;
+  cameraStarting = true;
+  const session = ++cameraSession;
   recognitionSession.resetRound();
   renderRecognitionHistory();
   setRecognitionResult("暂未识别，请重试");
@@ -903,16 +423,21 @@ document.querySelector("#camera-start").addEventListener("click", async () => {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("unsupported");
     const healthResponse = await fetch(`${API_BASE}/api/health`);
     const health = await healthResponse.json();
+    if (session !== cameraSession) return;
     if (!healthResponse.ok || !health.model_loaded) throw new Error("识别模型或 API 未就绪");
     if (!health.camera_features_ready) throw new Error("本地 MediaPipe 运行库或手部模型文件未就绪");
     MIN_VALID_HAND_FRAMES = Number(health.min_selected_frames);
     if (!Number.isInteger(MIN_VALID_HAND_FRAMES) || MIN_VALID_HAND_FRAMES < 1) throw new Error("服务端有效帧门槛配置无效");
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-    cameraSession = session;
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+    if (session !== cameraSession) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    cameraStream = stream;
     const video = document.querySelector("#camera-video");
     video.srcObject = cameraStream;
     await video.play();
-    if (!video.videoWidth) await new Promise((resolve) => video.addEventListener("loadedmetadata", resolve, { once: true }));
+    if (session !== cameraSession) return;
     frameBuffer = [];
     predictionSmoother.reset();
     stableLabel = null;
@@ -935,12 +460,14 @@ document.querySelector("#camera-start").addEventListener("click", async () => {
     setPipelineState("pipeline-hands", "运行中");
     animationFrame = requestAnimationFrame(processCameraFrame);
     cameraStream.getVideoTracks()[0]?.addEventListener("ended", () => {
+      if (session !== cameraSession) return;
       stopCamera();
       title.textContent = "摄像头连接中断";
       document.querySelector("#camera-state").textContent = "设备不可用";
     }, { once: true });
   } catch (error) {
-    if (session === cameraSession && cameraStream) stopCamera();
+    if (session !== cameraSession) return;
+    if (cameraStream) stopCamera();
     title.textContent = error.name === "NotAllowedError" ? "摄像头权限未获允许"
       : error.name === "NotFoundError" ? "未找到可用摄像头"
         : error.message === "unsupported" ? "当前环境不支持摄像头"
@@ -948,7 +475,10 @@ document.querySelector("#camera-start").addEventListener("click", async () => {
     document.querySelector("#camera-state").textContent = error.name === "NotAllowedError" ? "权限未允许" : "启动失败";
     setRecognition(error.name === "NotAllowedError" ? "请允许浏览器使用摄像头" : `启动失败：${error.message}`, "启动失败");
   } finally {
-    startButton.disabled = false;
+    if (session === cameraSession) {
+      cameraStarting = false;
+      startButton.disabled = false;
+    }
   }
 });
 
@@ -963,6 +493,7 @@ document.querySelector("#history-clear").addEventListener("click", () => {
 });
 function stopCamera() {
   cameraSession += 1;
+  cameraStarting = false;
   predictionGeneration += 1;
   activePredictionController?.abort();
   activePredictionController = null;
@@ -992,41 +523,13 @@ function stopCamera() {
   setPipelineState("pipeline-inference", "等待开启");
 }
 
-document.querySelector("#mic-button").addEventListener("click", () => {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    feedback.textContent = "此浏览器不支持语音输入，请直接使用文字查询。";
-    return;
-  }
-  recognition?.abort();
-  recognition = new SpeechRecognition();
-  recognition.lang = "zh-CN";
-  recognition.interimResults = false;
-  recognition.onresult = (event) => {
-    input.value = event.results[0][0].transcript;
-    feedback.textContent = "语音已转为文字，请检查后点击查询。";
-  };
-  recognition.onerror = (event) => {
-    feedback.textContent = event.error === "not-allowed" ? "麦克风权限未获允许，仍可使用文字查询。" : "语音输入暂不可用，请改用文字查询。";
-  };
-  try {
-    recognition.start();
-    feedback.textContent = "正在听取语音…";
-  } catch {
-    feedback.textContent = "语音输入暂不可用，请直接使用文字查询。";
-  }
-});
-
 window.addEventListener("pagehide", stopCamera);
+window.addEventListener("pagehide", closePractice);
 window.addEventListener("pagehide", stopCommunicationListening);
-loadTerms();
-renderKnowledgeHistory();
 checkModel();
 initializeSpeechOutput();
-initializeAgentPanel({ apiBase: API_BASE });
 initializePractice({ apiBase: API_BASE });
 let communicationInitialized = false;
-let learningInitialized = false;
 window.linguangNavigate = setMode;
 initializeAuth({
   apiBase: API_BASE,
@@ -1035,10 +538,6 @@ initializeAuth({
     if (!communicationInitialized) {
       communicationInitialized = true;
       initializeCommunication({ apiBase: API_BASE });
-    }
-    if (!learningInitialized) {
-      learningInitialized = true;
-      initializeLearning({ apiBase: API_BASE });
     }
     if (newlyAuthenticated) setMode(destination || "communication");
   },

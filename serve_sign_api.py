@@ -41,10 +41,11 @@ SESSION_NAME_KEY = "linguang_username"
 CSRF_SESSION_KEY = "linguang_csrf_token"
 PUBLIC_ROOT_FILES = frozenset({
     "index.html", "styles.css", "app.js", "auth_client.mjs", "camera_features.mjs",
-    "communication_assistant.mjs", "deepseek_stream.mjs", "learning_client.mjs",
+    "communication_assistant.mjs", "deepseek_stream.mjs",
     "prediction_smoother.mjs", "recognition_session.mjs", "speech_output.mjs",
-    "speech_retry.mjs", "transcript_blocks.mjs", "transcript_segments.mjs", "agent_panel.mjs",
+    "speech_retry.mjs", "transcript_blocks.mjs", "transcript_segments.mjs",
     "practice_client.mjs",
+    "frontend_dist/index.js",
     "book_review_report.json",
 })
 PUBLIC_ASSET_FILES = frozenset({
@@ -52,6 +53,7 @@ PUBLIC_ASSET_FILES = frozenset({
     "assets/signing-hands-line.svg", "assets/wind-leaves.svg",
     "assets/hand_landmarker.task",
 })
+FRONTEND_CHUNK_PATH = re.compile(r"frontend_dist/chunks/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.js")
 
 
 class MongoBackedSession(CallbackDict, SessionMixin):
@@ -699,7 +701,8 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
 
     @app.get("/<path:filename>")
     def public_static(filename):
-        if filename not in PUBLIC_ROOT_FILES and filename not in PUBLIC_ASSET_FILES:
+        if (filename not in PUBLIC_ROOT_FILES and filename not in PUBLIC_ASSET_FILES
+                and not FRONTEND_CHUNK_PATH.fullmatch(filename)):
             abort(404)
         if not (ROOT / filename).resolve().is_relative_to(ROOT.resolve()):
             abort(404)
@@ -1698,7 +1701,7 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 "images": (source.get("images") or [])[:2],
             }
 
-        from book_rag import lookup as _rag_lookup, search as _rag_search
+        from book_rag import find_learning_term, lookup as _rag_lookup, search as _rag_search
 
         def _warm_rag_index():
             # 词典六千多条，读进内存要几秒；启动时预热，避免第一个提问吃这个延迟。
@@ -1835,30 +1838,28 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
         _AGENT_STAGED: dict[str, dict] = {}
 
         def _agent_entry_for(term):
-            repository = store()
-            for finder in (repository.search_knowledge_exact, repository.search_knowledge_keywords):
-                try:
-                    hits = finder(term, limit=1)
-                except Exception:
-                    hits = []
-                if hits:
-                    item = hits[0]
-                    return str(item.get("_id", "")), (item.get("entry_title") or term)
-            return "", ""
+            try:
+                entry = find_learning_term(store(), term)
+            except Exception as exc:
+                app.logger.error("agent learning dictionary lookup failed: %s", type(exc).__name__)
+                return None, "学习词典暂时无法读取，请稍后重试"
+            if entry is None:
+                return None, f"学习词典未收录“{term}”"
+            return entry, ""
 
         def _agent_add_to_plan(term):
             owner = session.get(SESSION_USER_KEY)
             if not owner:
                 return {"ok": False, "error": "需要先登录才能加入计划", "count": 0, "items": []}
-            entry_id, title = _agent_entry_for(term)
-            if not entry_id:
-                return {"ok": False, "error": f"词典未收录“{term}”", "count": 0, "items": []}
+            entry, error = _agent_entry_for(term)
+            if entry is None:
+                return {"ok": False, "error": error, "count": 0, "items": []}
             action_id = _agent_uuid4().hex[:12]
             _AGENT_STAGED[action_id] = {
-                "kind": "plan", "entry_id": entry_id, "term": title,
+                "kind": "plan", "entry_id": entry.id, "term": entry.title,
                 "owner": owner, "at": _agent_time.time(),
             }
-            return {"ok": True, "pending": True, "action_id": action_id, "term": title,
+            return {"ok": True, "pending": True, "action_id": action_id, "term": entry.title,
                     "count": 1, "items": [], "text": "",
                     "message": "已准备好，等待用户确认"}
 
@@ -1935,18 +1936,18 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
             owner = session.get(SESSION_USER_KEY)
             if not owner:
                 return {"ok": False, "error": "需要先登录才能加入词单", "count": 0, "items": []}
-            entry_id, title = _agent_entry_for(term)
-            if not entry_id:
-                return {"ok": False, "error": f"词典未收录“{term}”", "count": 0, "items": []}
+            entry, error = _agent_entry_for(term)
+            if entry is None:
+                return {"ok": False, "error": error, "count": 0, "items": []}
             target = str(list_name or "").strip()[:40] or "AI 词单"
             action_id = _agent_uuid4().hex[:12]
             _AGENT_STAGED[action_id] = {
-                "kind": "wordbook", "entry_id": entry_id, "term": title,
+                "kind": "wordbook", "entry_id": entry.id, "term": entry.title,
                 "list_title": target, "owner": owner, "at": _agent_time.time(),
             }
-            return {"ok": True, "pending": True, "action_id": action_id, "term": title,
+            return {"ok": True, "pending": True, "action_id": action_id, "term": entry.title,
                     "kind": "wordbook", "list": target, "count": 1, "items": [], "text": "",
-                    "message": f"已准备好，确认后会把「{title}」加入词单「{target}」"}
+                    "message": f"已准备好，确认后会把「{entry.title}」加入词单「{target}」"}
 
         def _agent_show_big_text(text):
             value = str(text or "").strip()[:60]
@@ -2065,6 +2066,8 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 except Exception as exc:
                     app.logger.error("agent wordbook commit failed: %s", type(exc).__name__)
                     return _json_error("加入词单失败，请稍后重试。", 503)
+                if result.get("skipped"):
+                    return _json_error("此词条已无法加入词单，请重新查询。", 409)
                 return jsonify({"ok": True, "term": staged["term"], "kind": "wordbook",
                                 "list": result.get("listTitle") or staged.get("list_title"),
                                 "added": result.get("added", 0),
@@ -2077,6 +2080,8 @@ def create_app(model_path: Path | str | None = None, threshold: float | None = N
                 except Exception as exc:
                     app.logger.error("agent commit failed: %s", type(exc).__name__)
                     return _json_error("加入计划失败，请稍后重试。", 503)
+                if result.get("skipped"):
+                    return _json_error("此词条已无法加入今日计划，请重新查询。", 409)
                 return jsonify({"ok": True, "term": staged["term"],
                                 "added": result.get("added", 0),
                                 "alreadyPresent": result.get("alreadyPresent", 0)})

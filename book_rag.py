@@ -30,7 +30,7 @@ SCENE_LEXICON = {
     "交通": ["公交", "地铁", "车站", "买票", "迟到", "路"],
     "学校": ["学校", "上课", "老师", "同学", "作业", "课间"],
 }
-_INDEX_CACHE: dict[str, list[dict[str, Any]]] = {}
+_INDEX_CACHE: dict[tuple[str, str], list[dict[str, Any]]] = {}
 _INDEX_LOCK = threading.Lock()
 
 
@@ -104,6 +104,11 @@ def _title_variants(title: str) -> set[str]:
     return {variant for variant in variants if variant}
 
 
+def title_alias_matches(title: str, term: str) -> bool:
+    target = _compact(term)
+    return bool(target and target == _strip_marks(target) and target in _title_variants(title))
+
+
 def _short_title(title: Any) -> str:
     text = re.sub(rf"\s+[{PINYIN}]+$", "", str(title or "").strip())
     return _strip_marks(text).strip()
@@ -133,10 +138,8 @@ def _dedupe(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return unique
 
 
-def load_index(repository: Any, *, force: bool = False) -> list[dict[str, Any]]:
-    """把整本词典读进内存（约六千条、十几 MB），之后所有检索都在本地完成。"""
-    key = str(getattr(repository, "uri", "") or "") + "|" + str(getattr(repository, "knowledge_chunks", ""))[:0]
-    key = key or "default"
+def _load_collection_index(repository: Any, collection: Any, *, force: bool = False) -> list[dict[str, Any]]:
+    key = (getattr(repository, "uri", "") or str(id(collection)), collection.full_name)
     cached = _INDEX_CACHE.get(key)
     if cached is not None and not force:
         return cached
@@ -144,18 +147,44 @@ def load_index(repository: Any, *, force: bool = False) -> list[dict[str, Any]]:
         cached = _INDEX_CACHE.get(key)
         if cached is not None and not force:
             return cached
-        rows: list[dict[str, Any]] = []
-        try:
-            cursor = repository.knowledge_chunks.find(
-                {"review_status": "approved"},
-                {"entry_title": 1, "text": 1, "book": 1, "page": 1, "image_paths": 1, "source_file": 1},
-            )
-            for document in cursor:
-                rows.append(dict(document))
-        except Exception:
-            rows = []
+        rows = [dict(document) for document in collection.find(
+            {"review_status": "approved"},
+            {"entry_title": 1, "text": 1, "book": 1, "page": 1, "image_paths": 1, "source_file": 1},
+        )]
         _INDEX_CACHE[key] = rows
         return rows
+
+
+def load_index(repository: Any, *, force: bool = False) -> list[dict[str, Any]]:
+    """把整本词典读进内存（约六千条、十几 MB），之后所有检索都在本地完成。"""
+    try:
+        return _load_collection_index(repository, repository.knowledge_chunks, force=force)
+    except Exception:
+        return []
+
+
+def find_learning_term(repository: Any, term: str) -> Citation | None:
+    """为学习写操作匹配审核词典的完整标题、主词或别名。"""
+    target = _compact(term)
+    if not target:
+        return None
+
+    variant_match = None
+    best_rank = 0
+    numbered = target != _strip_marks(target)
+    for row in _load_collection_index(repository, repository.learning_knowledge):
+        if not row.get("_id"):
+            continue
+        title = _compact(row.get("entry_title"))
+        main = _strip_pinyin(re.split(r"[（(]", title, maxsplit=1)[0])
+        if target == title or target == main:
+            return _citation(row)
+        if not numbered and target in _title_variants(title):
+            rank = 2 if target == _strip_marks(main) else 1
+            if rank > best_rank:
+                variant_match = _citation(row)
+                best_rank = rank
+    return variant_match
 
 
 def _query_tokens(question: str) -> list[str]:

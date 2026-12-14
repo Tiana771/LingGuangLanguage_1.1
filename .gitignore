@@ -4,6 +4,7 @@ __pycache__/
 
 # 依赖包（极其重要，千万别传）
 node_modules/
+frontend_dist/
 
 # 你的数据文件夹和输出（视情况忽略）
 sign_data/

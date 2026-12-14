@@ -46,7 +46,7 @@ flowchart LR
 
 | 层次 | 主要技术 | 职责 |
 | --- | --- | --- |
-| 前端 | HTML、CSS、原生 JavaScript、ES Modules | 页面、摄像头、语音、状态反馈与 SSE 消费 |
+| 前端 | HTML、CSS、原生 JavaScript、React、TypeScript、Vite | React 渲染全站页面；词典、学习、个人中心和 Agent 按需加载。摄像头关键点采集、跟练和语音由独立浏览器模块处理，手语识别推理由 Flask 提供 |
 | 视觉 | `@mediapipe/tasks-vision` 1.1.1 | 双手关键点检测、手性和跟踪 |
 | 推理 | NumPy、scikit-learn、joblib | 252 维特征、标准化、RBF SVM 与拒识 |
 | 服务 | Flask 3.1.3 | 静态资源、账号、业务 API、模型推理和外部服务代理 |
@@ -69,7 +69,8 @@ flowchart LR
 ├─ videos/                      # 十条手语示范视频
 ├─ index.html                   # 单页应用入口
 ├─ styles.css                   # 页面样式
-├─ app.js                       # 前端业务与页面状态
+├─ app.js                       # 启动 React 页面并连接浏览器设备与会话
+├─ frontend/                    # 页面组件及 React / TypeScript 源码
 ├─ camera_features.mjs          # 浏览器端特征处理
 ├─ serve_sign_api.py            # Flask 应用与 API
 ├─ sign_features.py             # Python 端特征处理
@@ -122,7 +123,7 @@ opencv-python==4.9.0.80
 @mediapipe/tasks-vision 1.1.1
 ```
 
-前端不经过 Vite 或 Webpack 构建。`npm install` 的主要作用是安装浏览器端 MediaPipe；Flask 直接提供页面、脚本、模型、WASM 和视频资源。
+运行 `npm run typecheck:frontend` 检查 TypeScript，运行 `npm run build:frontend` 生成 `frontend_dist/`。Flask 提供构建产物及 MediaPipe、WASM 和视频资源。修改 `frontend/` 后需重新构建，发布时将同一次构建的完整 `frontend_dist/` 与该版本代码一起部署。
 
 ## 环境变量模板
 
@@ -220,6 +221,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 npm ci
+npm run build:frontend
 
 Copy-Item .env.example .env
 # 编辑 .env，填入 Atlas 与所需模型密钥
@@ -236,6 +238,7 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 npm ci
+npm run build:frontend
 
 cp .env.example .env
 chmod 600 .env
@@ -515,6 +518,7 @@ python3.9 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 npm ci
+npm run build:frontend
 cp .env.example .env
 chmod 600 .env
 ```

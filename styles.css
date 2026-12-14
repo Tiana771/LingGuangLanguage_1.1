@@ -1485,6 +1485,7 @@ body{
 .agent-ball:hover{transform:translateY(-2px);box-shadow:0 14px 30px rgba(20,94,76,.36)}
 .agent-ball:focus-visible{outline:2px solid var(--green-dark);outline-offset:3px}
 .agent-drawer{position:fixed;top:0;right:0;bottom:0;width:400px;max-width:92vw;background:#fff;border-left:1px solid var(--line);box-shadow:-18px 0 40px rgba(23,42,40,.10);display:flex;flex-direction:column;transform:translateX(102%);transition:transform .26s ease;z-index:45}
+.agent-drawer:not(.open){visibility:hidden}
 .agent-drawer.open{transform:translateX(0)}
 .agent-drawer-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 18px 14px;border-bottom:1px solid var(--line)}
 .agent-drawer-head strong{font-size:14px}
@@ -1594,3 +1595,9 @@ body:has(.auth-dialog:not(.hidden)) .agent-ball-wrap{display:none}
 .queue-chip:hover{border-color:#1d6b57;color:#125c43;}
 .queue-chip.is-current{background:#125c43;border-color:#125c43;color:#fff;}
 .queue-empty{font-size:12.5px;color:#9bb3ac;}
+.app-startup{padding:24px;text-align:center}
+.mobile-navigation{display:none}
+@media(max-width:760px){
+  .mobile-navigation{display:block;padding:8px 16px 0}
+  .mobile-navigation select{width:100%;padding:8px 10px;font:inherit;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:6px}
+}

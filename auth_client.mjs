@@ -5,7 +5,7 @@ let onAuthenticated = () => {};
 let apiBase = "";
 let postAuthDestination = "recognize";
 let requireLoginAtStart = false;
-let avatarDraft = "";
+let profileRevision = 0;
 
 const el = (selector) => document.querySelector(selector);
 
@@ -27,8 +27,6 @@ function renderUser(user) {
   const accountName = el("#account-name");
   accountName.textContent = currentUser ? currentUser.displayName || currentUser.username : "登录 / 注册";
   accountControl.setAttribute("aria-label", currentUser ? "打开个人中心" : "登录或注册账号");
-  el("#profile-signed-out").classList.toggle("hidden", Boolean(currentUser));
-  el("#profile-content").classList.toggle("hidden", !currentUser);
   renderAvatar(el("#account-avatar"), currentUser?.avatar || "", currentUser?.displayName || currentUser?.username || "");
   document.querySelectorAll("[data-mode='communication'], [data-mode='learning']").forEach((item) => {
     const label = item.dataset.mode === "learning" ? "手语学习" : "沟通助手";
@@ -50,44 +48,6 @@ function renderAvatar(container, source, label) {
   initial.textContent = [...(label || "◉")][0];
   initial.setAttribute("aria-hidden", "true");
   container.append(initial);
-}
-
-function renderProfile(profile) {
-  currentUser = { ...currentUser, ...profile };
-  el("#profile-username").value = profile.username || "";
-  el("#profile-display-name").value = profile.displayName || profile.username || "";
-  el("#profile-bio").value = profile.bio || "";
-  avatarDraft = profile.avatar || "";
-  renderAvatar(el("#profile-avatar-preview"), avatarDraft, profile.displayName || profile.username || "");
-  renderAvatar(el("#account-avatar"), avatarDraft, profile.displayName || profile.username || "");
-  el("#account-name").textContent = profile.displayName || profile.username || "";
-}
-
-async function loadProfile() {
-  const { profile } = await request("/api/auth/profile");
-  renderProfile(profile);
-}
-
-async function prepareAvatar(file) {
-  if (!file || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-    throw new Error("请选择 JPEG、PNG 或 WebP 图片。");
-  }
-  if (file.size > 10 * 1024 * 1024) throw new Error("原始图片不能超过 10 MB。");
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  let quality = 0.88;
-  let encoded = canvas.toDataURL("image/jpeg", quality);
-  while (encoded.length > 340_000 && quality > 0.45) {
-    quality -= 0.1;
-    encoded = canvas.toDataURL("image/jpeg", quality);
-  }
-  if (encoded.length > 340_000) throw new Error("图片压缩后仍过大，请选择更小的图片。");
-  return encoded;
 }
 
 function setMode(mode) {
@@ -113,6 +73,26 @@ function closeDialog() {
   el("#auth-dialog").classList.add("hidden");
 }
 
+export function updateAccountProfile(profile) {
+  profileRevision += 1;
+  renderUser({ ...currentUser, ...profile });
+}
+
+async function refreshAccountProfile() {
+  const revision = profileRevision;
+  try {
+    const { profile } = await request("/api/auth/profile");
+    if (profile && revision === profileRevision) updateAccountProfile(profile);
+  } catch {
+    // The session identity remains available when the profile request fails.
+  }
+}
+
+export async function logout() {
+  await request("/api/auth/logout", { method: "POST", body: "{}" });
+  window.location.reload();
+}
+
 export function getCsrfToken() {
   return csrfToken;
 }
@@ -133,11 +113,7 @@ export async function initializeAuth(options = {}) {
     const payload = await request("/api/auth/me");
     if (payload.authenticated) {
       renderUser(payload.user);
-      try {
-        await loadProfile();
-      } catch (error) {
-        el("#profile-status").textContent = error.message;
-      }
+      void refreshAccountProfile();
       onAuthenticated(payload.user, false);
     } else {
       renderUser(null);
@@ -175,11 +151,7 @@ export async function initializeAuth(options = {}) {
       csrfToken = payload.csrfToken || csrfToken;
       window.LINGUANG_CSRF_TOKEN = csrfToken;
       renderUser(payload.user);
-      try {
-        await loadProfile();
-      } catch (error) {
-        el("#profile-status").textContent = error.message;
-      }
+      void refreshAccountProfile();
       closeDialog();
       onAuthenticated(currentUser, true, postAuthDestination);
       postAuthDestination = "recognize";
@@ -196,77 +168,6 @@ export async function initializeAuth(options = {}) {
       return;
     }
     window.linguangNavigate?.("profile");
-  });
-  el("#profile-login").addEventListener("click", () => {
-    postAuthDestination = "profile";
-    openDialog("login");
-  });
-  el("#account-logout").addEventListener("click", async () => {
-    if (!window.confirm("退出登录？沟通记录仍保存在账号中。")) return;
-    try {
-      await request("/api/auth/logout", { method: "POST", body: "{}" });
-    } finally {
-      window.location.reload();
-    }
-  });
-  el("#profile-avatar-choose").addEventListener("click", () => el("#profile-avatar-file").click());
-  el("#profile-avatar-file").addEventListener("change", async (event) => {
-    const file = event.currentTarget.files?.[0];
-    if (!file) return;
-    const status = el("#profile-status");
-    status.textContent = "正在处理头像…";
-    try {
-      avatarDraft = await prepareAvatar(file);
-      renderAvatar(el("#profile-avatar-preview"), avatarDraft, el("#profile-display-name").value);
-      status.textContent = "头像已准备，点击保存资料后生效。";
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      event.currentTarget.value = "";
-    }
-  });
-  el("#profile-avatar-remove").addEventListener("click", () => {
-    avatarDraft = "";
-    renderAvatar(el("#profile-avatar-preview"), "", el("#profile-display-name").value);
-    el("#profile-status").textContent = "头像已移除，点击保存资料后生效。";
-  });
-  el("#profile-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const status = el("#profile-status");
-    const submit = event.currentTarget.querySelector("button[type='submit']");
-    submit.disabled = true;
-    status.textContent = "正在保存…";
-    try {
-      const { profile } = await request("/api/auth/profile", {
-        method: "PUT",
-        body: JSON.stringify({
-          displayName: el("#profile-display-name").value,
-          bio: el("#profile-bio").value,
-          avatar: avatarDraft,
-        }),
-      });
-      renderProfile(profile);
-      status.textContent = "资料已保存。";
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      submit.disabled = false;
-    }
-  });
-  el("#password-change-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const status = el("#password-change-status");
-    try {
-      const payload = await request("/api/auth/password", {
-        method: "POST",
-        body: JSON.stringify({ currentPassword: form.get("currentPassword"), newPassword: form.get("newPassword") }),
-      });
-      status.textContent = payload.message || "密码已更新。";
-      event.currentTarget.reset();
-    } catch (error) {
-      status.textContent = error.message;
-    }
   });
   window.linguangAuth = {
     currentUser: () => currentUser,

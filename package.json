@@ -3,7 +3,21 @@
   "private": true,
   "type": "module",
   "description": "Local browser hand landmark runtime for the sign recognition demo",
+  "scripts": {
+    "build:frontend": "vite build --config frontend/vite.config.ts",
+    "typecheck:frontend": "tsc --project frontend/tsconfig.json --noEmit"
+  },
   "dependencies": {
-    "@mediapipe/tasks-vision": "1.1.1"
+    "@mediapipe/tasks-vision": "1.1.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.24",
+    "@types/react": "18.3.27",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.6.3",
+    "vite": "5.4.21"
   }
 }

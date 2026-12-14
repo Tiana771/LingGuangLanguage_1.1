@@ -39,7 +39,9 @@ class PublicFilesTests(unittest.TestCase):
             root = Path(folder)
             paths = [".env", ".git/config", "connection.env", "serve_sign_api.py",
                      "model_audit.py", "config/rejection_profiles.json", "models/private.joblib",
-                     "data/sign-entries.json", "requirements.txt", "test_assistant_api.py"]
+                     "data/sign-entries.json", "requirements.txt", "test_assistant_api.py",
+                     "frontend/src/bootstrap.tsx", "frontend_dist/chunks/private.json",
+                     "frontend_dist/chunks/nested/public-abcdefgh.js"]
             for name in paths:
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -51,9 +53,23 @@ class PublicFilesTests(unittest.TestCase):
                         self.assertEqual(response.status_code, 404)
                         self.assertNotIn(b"private sentinel", response.data)
 
+    def test_frontend_build_serves_entry_and_hashed_chunks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            paths = ["frontend_dist/index.js", "frontend_dist/chunks/LearningToday-AbCd_123.js"]
+            for name in paths:
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("export {};", encoding="utf-8")
+            with patch("serve_sign_api.ROOT", root):
+                for name in paths:
+                    with self.subTest(path=name), self.client.get("/" + name) as response:
+                        self.assertEqual(response.status_code, 200)
+                        self.assertIn("javascript", response.mimetype)
+
     def test_browser_modules_and_camera_model_still_load(self):
         paths = ["/", "/index.html", "/styles.css", "/app.js", "/auth_client.mjs",
-                 "/communication_assistant.mjs", "/deepseek_stream.mjs", "/learning_client.mjs",
+                 "/communication_assistant.mjs", "/deepseek_stream.mjs",
                  "/assets/linguang-mark.svg", "/assets/hand_landmarker.task",
                  "/vendor/mediapipe/vision_bundle.mjs",
                  "/vendor/mediapipe/wasm/vision_wasm_internal.js",

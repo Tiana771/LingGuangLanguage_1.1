@@ -1102,6 +1102,7 @@ class MongoStore:
     def search_knowledge_exact(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         import re
         from book_knowledge import _canonical_entry_title, _entry_query_term, keyword_search
+        from book_rag import title_alias_matches
 
         entry_term = _entry_query_term(query)
         if not entry_term:
@@ -1116,7 +1117,20 @@ class MongoStore:
         candidates = list(self.knowledge_chunks.find(
             {"review_status": "approved", "entry_title": exact_title}, {"embedding": 0}
         ).limit(max(limit * 4, 20)))
-        return keyword_search(candidates, query, limit=limit)
+        exact = keyword_search(candidates, query, limit=limit)
+        if exact or has_number or not re.fullmatch(r"[\u3400-\u9fff]{1,20}", entry_term):
+            return exact
+        alias_pattern = re.compile(r"[（(][^）)]*" + re.escape(entry_term) + r"[^）)]*[）)]")
+        aliases = self.knowledge_chunks.find(
+            {"review_status": "approved", "entry_title": alias_pattern}, {"embedding": 0}
+        ).sort([("book", 1), ("page", 1), ("_id", 1)])
+        matches = []
+        for item in aliases:
+            if title_alias_matches(item["entry_title"], entry_term):
+                matches.append({**item, "score": 1000})
+                if len(matches) >= limit:
+                    break
+        return matches
 
     def search_knowledge_vectors(self, vector: list[float], index_name: str, limit: int = 5) -> list[dict[str, Any]]:
         pipeline = [{"$vectorSearch": {

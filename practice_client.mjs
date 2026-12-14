@@ -240,6 +240,10 @@ async function runPractice(entry, layers) {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" }, audio: false,
     });
+    if (session.closed) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     session.stream = stream;
     layers.video.srcObject = stream;
     layers.video.muted = true;
@@ -251,6 +255,7 @@ async function runPractice(entry, layers) {
       layers.video.addEventListener("loadedmetadata", done, { once: true });
       setTimeout(done, 1500);
     });
+    if (session.closed) return;
     layers.copy.textContent = COPY.idle;
 
     const landmarker = await loadLandmarker();

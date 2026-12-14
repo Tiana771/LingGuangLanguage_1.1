@@ -514,6 +514,22 @@ class BookKnowledgeTests(unittest.TestCase):
         self.assertEqual([item["_id"] for item in results], ["mom"])
         self.assertEqual(collection.find.call_count, 1)
 
+    def test_mongo_exact_search_accepts_a_full_dictionary_alias(self):
+        store = MongoStore(client=MagicMock())
+        titles = MagicMock()
+        titles.limit.return_value = []
+        aliases = MagicMock()
+        aliases.sort.return_value = [
+            {"_id": "alias", "entry_title": "感谢（谢谢、致谢①） gǎnxiè", "text": "动作说明。"},
+            {"_id": "partial", "entry_title": "近义词（谢谢你）", "text": "其他动作。"},
+        ]
+        collection = MagicMock()
+        collection.find.side_effect = [titles, aliases]
+        store._db = {"SignKnowledgeChunks": collection}
+        results = store.search_knowledge_exact("谢谢怎么做")
+        self.assertEqual([item["_id"] for item in results], ["alias"])
+        self.assertEqual(collection.find.call_args.args[0]["review_status"], "approved")
+
     def test_keyword_search_rejects_mixed_page_chunks_even_when_body_mentions_query(self):
         chunk = {
             "_id": "mixed", "entry_title": "妇科 293", "book": 3,

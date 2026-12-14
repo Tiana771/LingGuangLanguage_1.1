@@ -1,4 +1,9 @@
+import json
 import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from agent_probe import sse
 
 from serve_sign_api import CSRF_SESSION_KEY, SESSION_USER_KEY, create_app
 
@@ -57,6 +62,61 @@ class LearningApiStore:
         self.batch = {"ids": entry_ids, **kwargs}
         return {"action": kwargs["action"], "added": len(entry_ids), "alreadyPresent": 0, "skipped": 0,
                 "listId": "list-a", "listTitle": kwargs.get("list_title") or "主题词单"}
+
+
+class AgentLearningTests(unittest.TestCase):
+    def setUp(self):
+        self.store = LearningApiStore()
+        self.store.uri = uuid4().hex
+        self.store.record_agent_run = Mock()
+        self.store.learning_knowledge = Mock(full_name="test.learning")
+        self.store.learning_knowledge.find.return_value = [
+            {"_id": "mail", "entry_title": "挂号信"},
+            {"_id": "thanks", "entry_title": "感谢（谢谢、致谢①） gǎnxiè"},
+        ]
+        self.store.knowledge_chunks = Mock(full_name="test.legacy")
+        self.store.knowledge_chunks.find.return_value = [{"_id": "legacy-thanks", "entry_title": "谢谢"}]
+        with patch.dict("os.environ", {"AGENT_ENABLED": "1", "DEEP_SEEK_API_KEY": "fake-test-key"}):
+            self.client = create_app(mongo_store=self.store).test_client()
+        with self.client.session_transaction() as session:
+            session[SESSION_USER_KEY] = "account-a"
+
+    def request_tool(self, name, **args):
+        def stream(*, executors, **_):
+            yield sse("tool_result", executors[name](args))
+
+        with patch.dict("os.environ", {"DEEP_SEEK_API_KEY": "fake-test-key"}), patch("agent_probe.iter_agent_stream", stream):
+            response = self.client.post("/api/agent/probe", json={"question": "test tool"})
+            self.assertEqual(response.status_code, 200)
+            data_line = next(line for line in response.get_data(as_text=True).splitlines() if line.startswith("data: "))
+            return json.loads(data_line[6:])
+
+    def test_alias_uses_learning_id_and_waits_for_confirmation(self):
+        for name, action, args in (
+            ("add_to_plan", "plan", {}),
+            ("add_to_wordbook", "list", {"list_name": "日常"}),
+        ):
+            with self.subTest(action=action):
+                before = len(self.store.owners)
+                result = self.request_tool(name, term="谢谢", **args)
+                self.assertTrue(result["pending"])
+                self.assertEqual(len(self.store.owners), before)
+                commit = self.client.post("/api/agent/commit", json={"action_id": result["action_id"]})
+                self.assertEqual(commit.status_code, 200)
+                self.assertEqual(self.store.batch["ids"], ["thanks"])
+                self.assertEqual(self.store.batch["action"], action)
+
+    def test_partial_title_does_not_offer_to_save_a_different_word(self):
+        result = self.request_tool("add_to_plan", term="挂号")
+        self.assertFalse(result["ok"])
+        self.assertIn("未收录", result["error"])
+
+    def test_dictionary_outage_is_reported_and_can_be_retried(self):
+        self.store.learning_knowledge.find.side_effect = ConnectionError()
+        result = self.request_tool("add_to_plan", term="谢谢")
+        self.assertIn("暂时无法读取", result["error"])
+        self.store.learning_knowledge.find.side_effect = None
+        self.assertTrue(self.request_tool("add_to_plan", term="谢谢")["pending"])
 
 
 class LearningApiTests(unittest.TestCase):

@@ -1,0 +1,10 @@
+numpy==1.26.4
+opencv-python==4.10.0.84
+transformers==4.40.0
+tokenizers==0.19.1
+sentencepiece==0.1.99
+timm==0.9.16
+einops==0.7.0
+onnxruntime==1.19.2
+requests>=2.31,<3
+tqdm>=4.66,<5

@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Uni-Sign 摄像头试验</title>
+  <style>
+    :root { color-scheme: dark; font-family: "Microsoft YaHei UI", system-ui, sans-serif; background: #101820; color: #eef4f4; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 15% 0%, #243b42 0, #101820 44rem); }
+    main { width: min(1080px, calc(100% - 36px)); margin: 0 auto; padding: 38px 0 64px; }
+    h1 { margin: 0; font-size: clamp(28px, 4vw, 40px); letter-spacing: -.03em; }
+    .intro { max-width: 760px; margin: 12px 0 26px; color: #b7c5c7; line-height: 1.7; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, .8fr); gap: 18px; align-items: start; }
+    .panel { border: 1px solid #32454b; border-radius: 18px; background: rgba(21, 34, 40, .9); padding: 18px; box-shadow: 0 18px 50px rgba(0,0,0,.2); }
+    .preview { position: relative; overflow: hidden; border-radius: 12px; background: #080d10; aspect-ratio: 16 / 10; display: grid; place-items: center; }
+    video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    .placeholder { position: absolute; max-width: 330px; padding: 20px; text-align: center; color: #8da1a5; line-height: 1.6; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    button { border: 0; border-radius: 10px; padding: 11px 16px; font: inherit; font-weight: 650; cursor: pointer; color: #102022; background: #9de5d0; }
+    button.secondary { color: #e7f0ef; background: #34474d; }
+    button:disabled { cursor: not-allowed; opacity: .45; }
+    .status { min-height: 28px; margin-top: 12px; color: #bcd0d1; font-size: 14px; }
+    .clock { color: #f0c879; font-variant-numeric: tabular-nums; }
+    h2 { margin: 0 0 12px; font-size: 19px; }
+    .hint { margin: 0 0 14px; color: #aabbbc; font-size: 14px; line-height: 1.65; }
+    .target-label { display: block; margin: 0 0 7px; color: #b9c9ca; font-size: 13px; }
+    .target-input { width: 100%; margin-bottom: 12px; padding: 10px 12px; border: 1px solid #344a50; border-radius: 9px; background: #101a1f; color: #eef4f4; font: inherit; }
+    .target-note { margin: -5px 0 12px; color: #849b9e; font-size: 12px; line-height: 1.5; }
+    .result { min-height: 150px; padding: 16px; border-radius: 12px; background: #0d1519; border: 1px solid #293b40; line-height: 1.8; white-space: pre-wrap; }
+    .comparison { min-height: 24px; margin-top: 10px; color: #9de5d0; font-size: 14px; line-height: 1.6; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; color: #aabbbc; font-size: 13px; }
+    .metrics div { padding: 9px 11px; border-radius: 9px; background: #1b2a30; }
+    .model { margin-top: 16px; padding-top: 14px; border-top: 1px solid #32454b; color: #91a7aa; font-size: 13px; line-height: 1.65; }
+    .error { color: #ffb5a9; }
+    @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } main { padding-top: 25px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Uni-Sign 摄像头试验</h1>
+    <p class="intro">录制一段完整的手语表达，动作完成后立即停止，再发送给本机模型做句级翻译。建议每段 3–6 秒，最长 8 秒，并确保上半身、双手和面部都在画面内。首次识别需要加载模型和姿态检测器，等待时间会较长。</p>
+    <div class="layout">
+      <section class="panel" aria-label="摄像头录制">
+        <div class="preview">
+          <video id="preview" autoplay muted playsinline hidden></video>
+          <div class="placeholder" id="placeholder">打开摄像头后，请站在光线均匀的位置，让头部、上半身和双手都进入画面。</div>
+        </div>
+        <div class="actions">
+          <button id="cameraButton">打开摄像头</button>
+          <button id="recordButton" class="secondary" disabled>开始录制</button>
+          <button id="stopButton" class="secondary" disabled>结束并翻译</button>
+        </div>
+        <div class="status" id="status" role="status" aria-live="polite">检查本机模型文件中…</div>
+      </section>
+      <section class="panel" aria-label="识别结果">
+        <h2>句级翻译</h2>
+        <p class="hint">这里显示模型生成的中文句子。Uni-Sign 是 CSL-Daily 句级翻译模型，单个孤立词不一定能得到稳定结果。</p>
+        <label class="target-label" for="targetPhrase">本轮你做的表达</label>
+        <input class="target-input" id="targetPhrase" value="你们好" autocomplete="off">
+        <p class="target-note">此项只用于结果对照，不会输入给模型。</p>
+        <div class="result" id="result">录制并提交后，翻译结果会显示在这里。</div>
+        <div class="comparison" id="comparison" aria-live="polite"></div>
+        <div class="metrics" id="metrics" hidden>
+          <div id="frameMetric"></div>
+          <div id="bodyMetric"></div>
+          <div id="handMetric"></div>
+          <div id="bothHandsMetric"></div>
+          <div id="extractMetric"></div>
+          <div id="modelMetric"></div>
+          <div id="deviceMetric"></div>
+        </div>
+        <div class="model" id="modelStatus">正在检查代码、CSL-Daily 权重和 mT5 文件。</div>
+      </section>
+    </div>
+  </main>
+<script>
+  const preview = document.querySelector("#preview");
+  const placeholder = document.querySelector("#placeholder");
+  const statusNode = document.querySelector("#status");
+  const resultNode = document.querySelector("#result");
+  const cameraButton = document.querySelector("#cameraButton");
+  const recordButton = document.querySelector("#recordButton");
+  const stopButton = document.querySelector("#stopButton");
+  const metrics = document.querySelector("#metrics");
+  const modelStatus = document.querySelector("#modelStatus");
+  let stream = null;
+  let recorder = null;
+  let chunks = [];
+  let startedAt = 0;
+  let timer = null;
+
+  function setStatus(message, isError = false) {
+    statusNode.textContent = message;
+    statusNode.classList.toggle("error", isError);
+  }
+
+  async function checkHealth() {
+    try {
+      const response = await fetch("/health");
+      const data = await response.json();
+      const missing = data.missing || [];
+      modelStatus.textContent = missing.length
+        ? "缺少文件或路径配置：" + missing.join("、")
+        : "模型权重和代码已找到。本机使用 CPU 推理，首次运行会下载 RTMPose 姿态检测权重。";
+      setStatus(missing.length ? "先检查模型路径配置。" : "本机服务已就绪，可以打开摄像头。", missing.length > 0);
+    } catch (error) {
+      modelStatus.textContent = "无法连接本机推理服务。请确认 server.py 正在运行。";
+      setStatus("本机服务未响应。", true);
+    }
+  }
+
+  cameraButton.addEventListener("click", async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      preview.srcObject = stream;
+      preview.hidden = false;
+      placeholder.hidden = true;
+      cameraButton.disabled = true;
+      recordButton.disabled = false;
+      setStatus("摄像头已打开。准备好后开始录制。", false);
+    } catch (error) {
+      setStatus("无法打开摄像头，请检查浏览器权限。" + (error.message ? " " + error.message : ""), true);
+    }
+  });
+
+  recordButton.addEventListener("click", () => {
+    if (!stream) return;
+    const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+    chunks = [];
+    recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    recorder.addEventListener("dataavailable", (event) => {
+      if (event.data && event.data.size > 0) chunks.push(event.data);
+    });
+    recorder.addEventListener("stop", submitClip, { once: true });
+    recorder.start(500);
+    startedAt = Date.now();
+    recordButton.disabled = true;
+    stopButton.disabled = false;
+    timer = window.setInterval(() => {
+      const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+      setStatus("正在录制 " + elapsed + " 秒。动作完成后立即停止，最长 8 秒。", false);
+      if (Date.now() - startedAt >= 8000 && recorder && recorder.state === "recording") recorder.stop();
+    }, 100);
+  });
+
+  stopButton.addEventListener("click", () => {
+    if (recorder && recorder.state === "recording") recorder.stop();
+  });
+
+  async function submitClip() {
+    window.clearInterval(timer);
+    recordButton.disabled = true;
+    stopButton.disabled = true;
+    const targetInput = document.querySelector("#targetPhrase");
+    const targetPhrase = targetInput.value.trim();
+    targetInput.disabled = true;
+    const clip = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
+    if (clip.size < 1000) {
+      setStatus("录制内容太短，请重新录制。", true);
+      recordButton.disabled = false;
+      targetInput.disabled = false;
+      return;
+    }
+    resultNode.textContent = "正在提取全身关键点并运行 CSL-Daily 翻译模型…";
+    metrics.hidden = true;
+    setStatus("视频只发送到本机服务。首次加载或 CPU 推理可能需要几分钟。", false);
+    try {
+      const response = await fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": clip.type || "video/webm" },
+        body: clip
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "推理失败");
+      resultNode.textContent = data.translation || "模型没有生成文本。";
+      document.querySelector("#comparison").textContent = targetPhrase
+        ? "你做的是“" + targetPhrase + "”，模型输出“" + (data.translation || "") + "”。"
+        : "本轮没有填写目标表达。";
+      document.querySelector("#frameMetric").textContent = "姿态帧数 " + data.frame_count;
+      document.querySelector("#bodyMetric").textContent = "躯干关键点 " + data.body_visible_frames + "/" + data.frame_count + " 帧";
+      document.querySelector("#handMetric").textContent = "至少一只手 " + data.hand_visible_frames + "/" + data.frame_count + " 帧";
+      document.querySelector("#bothHandsMetric").textContent = "双手同时检测 " + data.both_hands_visible_frames + "/" + data.frame_count + " 帧";
+      document.querySelector("#extractMetric").textContent = "姿态提取 " + data.pose_ms + " ms";
+      document.querySelector("#modelMetric").textContent = "翻译推理 " + data.model_ms + " ms";
+      document.querySelector("#deviceMetric").textContent = "设备 " + data.device;
+      metrics.hidden = false;
+      setStatus("推理完成。可以录制另一段进行对比。", false);
+    } catch (error) {
+      resultNode.textContent = error.message || "推理失败。";
+      setStatus("模型处理失败，请查看运行 server.py 的终端。", true);
+    } finally {
+      recordButton.disabled = false;
+      targetInput.disabled = false;
+    }
+  }
+
+  window.addEventListener("beforeunload", () => {
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+  });
+
+  checkHealth();
+</script>
+</body>
+</html>
